@@ -18,14 +18,17 @@ export class VideoState {
   private readonly buf = new SampleBuffer(30_000);
   private last: VideoSampleEvent | null = null;
   private epochN = 0;
+  private seekedMs = -Infinity;
 
   constructor(client: VideoClient) {
     client.on((e) => {
+      if (e.t === 'seeked') this.seekedMs = e.wallMs;
       if (e.t === 'sample') this.onSample(e);
       else if (e.t === 'seeked' || e.t === 'foreignRate' || e.t === 'connected' || e.t === 'detached') this.bump();
       if (e.t === 'detached') {
         this.buf.clear();
         this.last = null;
+        this.seekedMs = -Infinity;
       }
     });
   }
@@ -59,6 +62,12 @@ export class VideoState {
     const vSec = this.buf.videoTimeAt(wallMs);
     if (vSec === null) return null;
     return { vSec, rate: s.paused ? 0 : s.rate, playing: this.playing, epoch: this.epochN };
+  }
+
+  /** The last sample's flags, plus when the video last finished a seek. */
+  info(): { paused: boolean; buffering: boolean; ad: boolean; seekedWallMs: number } | null {
+    const s = this.last;
+    return s ? { paused: s.paused, buffering: s.buffering, ad: s.ad, seekedWallMs: this.seekedMs } : null;
   }
 
   private bump(): void {

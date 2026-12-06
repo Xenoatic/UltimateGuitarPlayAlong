@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EditHistory, fixBars, nudge, punchIn, recompute, setPinned, setSmoothing, setUnsynced, shiftAll, toggleSectionBreak, useTaps } from './syncmap-edit';
-import { fingerprint, recomputeAnchors, SYNCMAP_SCHEMA, type SyncMapV1 } from './syncmap';
+import { changeTapMode, EditHistory, fixBars, nudge, punchIn, recompute, setPinned, setSmoothing, setUnsynced, shiftAll, toggleSectionBreak, useTaps } from './syncmap-edit';
+import { fingerprint, recomputeAnchors, SYNCMAP_SCHEMA, tapModeMismatch, type SyncMapV1 } from './syncmap';
 import { buildTimeline } from './timeline';
 
 // 20 bars of 2 s; the video has bar n at 10 + 2.1·n.
@@ -153,5 +153,35 @@ describe('sync map edits', () => {
     // A new edit clears the redo stack.
     h.record(r1);
     expect(h.canRedo).toBe(false);
+  });
+});
+
+describe('tap mode mix-ups', () => {
+  // Every beat tapped (4 per bar, 0.525 s apart) but saved as downbeats.
+  function everyBeatAsDownbeats(): SyncMapV1 {
+    const m = makeMap();
+    m.rawTaps = Array.from({ length: 76 }, (_, i) => ({ bar: i, beat: 0, vSec: 10 + 0.525 * i }));
+    m.anchors = recomputeAnchors(m, timeline).anchors;
+    return m;
+  }
+
+  it('spots taps on every beat saved as downbeats, and not a correct map', () => {
+    expect(tapModeMismatch(everyBeatAsDownbeats(), timeline)).toMatchObject({ likely: 'beat' });
+    expect(tapModeMismatch(makeMap(), timeline)).toBeNull();
+  });
+
+  it('re-reads them as beats: bars land where the taps say', () => {
+    const fixed = changeTapMode(everyBeatAsDownbeats(), timeline, 'beat');
+    expect(fixed.tapMode).toBe('beat');
+    expect(at(fixed, 5).vSec).toBeCloseTo(truth(5), 6);
+    expect(fixed.anchors.find((a) => a.bar === 5 && a.beat === 2)!.vSec).toBeCloseTo(truth(5) + 1.05, 6);
+    expect(tapModeMismatch(fixed, timeline)).toBeNull();
+  });
+
+  it('spots downbeats saved as every beat', () => {
+    const m = makeMap();
+    m.tapMode = 'beat';
+    m.anchors = recomputeAnchors(m, timeline).anchors;
+    expect(tapModeMismatch(m, timeline)).toMatchObject({ likely: 'downbeat' });
   });
 });

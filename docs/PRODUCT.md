@@ -177,6 +177,7 @@ Rules:
 
 - Only send a new rate when |r − r_last| > 0.002, at most about 10 times a second, to avoid needless resampler changes.
 - **Hard seek:** if |e| > 150 ms, or τ jumped (seek, loop, play start), stop correcting, seek the video to v\* plus the predicted seek latency, wait for `seeked` and playing, then resume.
+  - *As built (Phase 4):* the seek is a **cue**: pause the video, seek it ahead of the tab by 1.5 × the learnt seek time + 0.1 s, wait for `seeked`, then send play just as the tab reaches that point (timed between ticks, early by the learnt play delay). The landing then doesn't depend on YouTube's seek time. A paused video already up to 1 s ahead of the tab is waited for instead of seeked. Right after a start the seek threshold is 400 ms for 1.5 s, so a small miss is fixed by the rate.
 - UG paused → pause the video.
 - UG count-in → hold the video until τ reaches the first bar, starting early by the seek latency.
 

@@ -20,8 +20,10 @@ export interface TabPosition {
   playing: boolean;
   /** The player's speed setting (1 = 100%). */
   speed: number;
-  /** Measured tab seconds per wall second (0 while paused). */
+  /** Measured tab seconds per wall second (0 while paused). Unreliable while `segmentAgeMs` is small. */
   rate: number;
+  /** How long UG has played (or sat) without a jump, play/pause or speed change, in wall ms. */
+  segmentAgeMs: number;
   quality: TabClockQuality;
   residualMs: number | null;
   /** Changes at every jump, play/pause and speed change. */

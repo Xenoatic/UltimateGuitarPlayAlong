@@ -1,0 +1,314 @@
+// Tab-master playback on the page (ROADMAP Phase 4): every 50 ms, reads UG's clock (adapter) and
+// the video's (VideoState), runs the SyncEngine, and sends its commands to the video. Also mutes
+// UG's own audio while it plays (FR-P7) and keeps a session trace for tuning (FR-P6).
+
+import type { UgAdapter } from '../../adapters/adapter';
+import { feedForwardRate, SyncCurve, SyncEngine, type EngineCommand, type EngineState, type EngineStatus, type OutOfRange } from '../../core/sync-engine';
+import { fingerprintMatches, type SyncMapV1 } from '../../core/syncmap';
+import type { Timeline } from '../../core/timeline';
+import { wallNowMs } from '../../shared/clock';
+import { loadJson, saveJson } from '../../shared/storage';
+import type { Profiles } from './profiles';
+import type { SyncSession } from './sync-session';
+import type { VideoClient } from './video-client';
+import type { VideoState } from './video-state';
+
+export interface PlaybackSettings {
+  /** Steer the video to follow UG's player. */
+  follow: boolean;
+  /** Mute UG's own audio while UG plays with the video. */
+  muteUg: boolean;
+  outOfRange: OutOfRange;
+}
+
+const SETTINGS_KEY = 'settings:playback';
+const TICK_MS = 50;
+const TRACE_MAX = 12_000; // 10 minutes at 20 Hz
+
+/** One tick of the session trace (numbers rounded to keep exports small). */
+export interface TraceEntry {
+  /** Wall ms. */
+  w: number;
+  /** Tab time, and whether UG plays. */
+  tau: number;
+  tp: boolean;
+  /** Tab rate (measured). */
+  tr: number;
+  bar: number | null;
+  /** Target and actual video time. */
+  tgt: number;
+  v: number;
+  /** Error in ms (target − video), null while seeking. */
+  eMs: number | null;
+  /** Rate last sent. */
+  r: number | null;
+  st: EngineState;
+  /** Commands sent this tick. */
+  c?: string;
+}
+
+export interface PlaybackView {
+  /** Why nothing is being followed (null when the engine runs). */
+  idle: string | null;
+  status: EngineStatus | null;
+  bar: number | null;
+  /** Warnings worth showing (tab changed, mute failed, …). */
+  notes: string[];
+  /** 95th percentile of |error| over the last 30 s of following, in ms. */
+  p95Ms: number | null;
+}
+
+const round = (x: number, d: number): number => Math.round(x * 10 ** d) / 10 ** d;
+
+export class Playback {
+  settings: PlaybackSettings = { follow: true, muteUg: true, outOfRange: 'extrapolate' };
+  private engine: SyncEngine | null = null;
+  private curveMap: SyncMapV1 | null = null;
+  private curveTimeline: Timeline | null = null;
+  private curveProblem: string | null = null;
+  private view: PlaybackView = { idle: 'Starting…', status: null, bar: null, notes: [], p95Ms: null };
+  private trace: TraceEntry[] = [];
+  private events: { w: number; text: string }[] = [];
+  private lastState: EngineState | null = null;
+  /** UG's volume before we muted it, while muted. */
+  private mutedFrom: number | null = null;
+  private muteBusy = false;
+  private muteNote: string | null = null;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(
+    private readonly adapter: UgAdapter,
+    private readonly session: SyncSession,
+    private readonly client: VideoClient,
+    private readonly video: VideoState,
+    private readonly profiles: Profiles,
+    /** A reason not to follow right now (recording a sync, a map that needs fixing), or null. */
+    private readonly busy: () => string | null,
+  ) {
+    window.setInterval(() => this.tick(), TICK_MS);
+    // Put UG's volume back if the page goes away while muted.
+    window.addEventListener('pagehide', () => void this.unmute());
+  }
+
+  async init(): Promise<void> {
+    const saved = await loadJson<Partial<PlaybackSettings>>(SETTINGS_KEY);
+    if (saved) this.settings = { ...this.settings, ...saved };
+    this.emit();
+  }
+
+  async setSettings(patch: Partial<PlaybackSettings>): Promise<void> {
+    const wasFollowing = this.settings.follow;
+    this.settings = { ...this.settings, ...patch };
+    if (this.settings.follow && !wasFollowing) this.engine?.reset();
+    if (!this.settings.muteUg || !this.settings.follow) void this.unmute();
+    this.log(`settings: ${JSON.stringify(patch)}`);
+    await saveJson(SETTINGS_KEY, this.settings);
+    this.emit();
+  }
+
+  get state(): PlaybackView {
+    return this.view;
+  }
+
+  onChange(listener: () => void): void {
+    this.listeners.add(listener);
+  }
+
+  private emit(): void {
+    for (const l of this.listeners) l();
+  }
+
+  private log(text: string): void {
+    this.events.push({ w: Math.round(wallNowMs()), text });
+    if (this.events.length > 2000) this.events.shift();
+  }
+
+  private setIdle(reason: string): void {
+    if (this.view.idle !== reason) this.log(`idle: ${reason}`);
+    this.view = { idle: reason, status: null, bar: null, notes: this.notes(), p95Ms: null };
+    this.lastState = null;
+    // Start fresh when following resumes (the engine then acts as if UG had just changed).
+    this.engine?.reset();
+    if (this.mutedFrom !== null) void this.unmute();
+  }
+
+  private notes(): string[] {
+    const out: string[] = [];
+    if (this.curveProblem) out.push(this.curveProblem);
+    if (this.muteNote) out.push(this.muteNote);
+    return out;
+  }
+
+  /** Rebuilds the sync curve when the map or the timeline changed. */
+  private curveFor(map: SyncMapV1, timeline: Timeline): SyncCurve | null | undefined {
+    if (map === this.curveMap && timeline === this.curveTimeline) return undefined; // unchanged
+    this.curveMap = map;
+    this.curveTimeline = timeline;
+    const curve = SyncCurve.fromMap(map, timeline);
+    this.curveProblem = fingerprintMatches(map, timeline) ? null : "UG's tab has changed since this sync was recorded: bars may be off. Re-record if it sounds wrong.";
+    this.log(`curve: ${curve ? `${curve.points.length} points` : 'unusable'}${this.curveProblem ? ' (fingerprint differs)' : ''}`);
+    return curve;
+  }
+
+  private tick(): void {
+    const now = wallNowMs();
+    const busy = this.busy();
+    if (!this.settings.follow) return this.setIdle('Following is off.');
+    if (busy) return this.setIdle(busy);
+    const map = this.session.map;
+    if (!map) return this.setIdle(this.session.ids ? 'No sync for this video yet: record one in the Sync window.' : 'No video loaded.');
+    const timeline = this.adapter.timeline();
+    if (!timeline) return this.setIdle("No bar timeline yet: open UG link and scan the bars.");
+    const curve = this.curveFor(map, timeline);
+    if (curve === null) {
+      this.engine = null;
+      return this.setIdle('The sync has fewer than two usable bars.');
+    }
+    if (curve) {
+      if (this.engine) this.engine.setCurve(curve);
+      else this.engine = new SyncEngine(curve);
+    }
+    if (!this.engine) return this.setIdle('The sync has fewer than two usable bars.');
+    const pos = this.adapter.position(now);
+    if (!pos) return this.setIdle("UG's clock isn't running yet.");
+    const v = this.video.now(now);
+    const info = this.video.info();
+    if (!v || !info) return this.setIdle("The video isn't connected yet.");
+
+    this.engine.setParams({ avOffsetMs: this.profiles.active.avOffsetMs + map.offsets.avOffsetMs, outOfRange: this.settings.outOfRange });
+    const tabRate = feedForwardRate(pos.playing, pos.speed, pos.rate, pos.quality === 'fit', pos.segmentAgeMs);
+    const out = this.engine.step(now, { tauSec: pos.tauSec, playing: pos.playing, rate: tabRate, epoch: pos.epoch }, {
+      vSec: v.vSec,
+      paused: info.paused,
+      buffering: info.buffering,
+      ad: info.ad,
+      durationSec: this.video.durationSec,
+      seekedWallMs: info.seekedWallMs,
+    });
+    for (const c of out.commands) {
+      if (c.t === 'play' && c.delayMs) {
+        // Timed between ticks: play when the tab reaches the cue (dropped if UG changed meanwhile).
+        const epoch = pos.epoch;
+        window.setTimeout(() => {
+          if (this.settings.follow && this.adapter.position()?.epoch === epoch) this.client.send({ t: 'play' });
+        }, c.delayMs);
+      } else {
+        this.client.send(c.t === 'play' ? { t: 'play' } : c);
+      }
+    }
+
+    const s = out.status;
+    if (s.state !== this.lastState) this.log(`state: ${s.state}`);
+    this.lastState = s.state;
+    const bar = pos.place?.bar ?? null;
+    this.trace.push({
+      w: Math.round(now),
+      tau: round(pos.tauSec, 4),
+      tp: pos.playing,
+      tr: round(tabRate, 5),
+      bar,
+      tgt: round(s.targetSec, 4),
+      v: round(v.vSec, 4),
+      eMs: s.errorSec === null ? null : round(s.errorSec * 1000, 1),
+      r: s.rate === null ? null : round(s.rate, 5),
+      st: s.state,
+      ...(out.commands.length ? { c: out.commands.map(describe).join(' ') } : {}),
+    });
+    if (this.trace.length > TRACE_MAX) this.trace.splice(0, this.trace.length - TRACE_MAX);
+
+    if (this.settings.muteUg) {
+      const videoPlays = pos.playing && s.state !== 'video-paused' && s.state !== 'out-of-range' && s.state !== 'before-video' && s.state !== 'after-video';
+      if (videoPlays && this.mutedFrom === null) void this.mute();
+      else if (!pos.playing && this.mutedFrom !== null) void this.unmute();
+    }
+    this.view = { idle: null, status: s, bar, notes: this.notes(), p95Ms: this.p95(now) };
+  }
+
+  private p95(now: number): number | null {
+    const errs: number[] = [];
+    for (let i = this.trace.length - 1; i >= 0; i--) {
+      const t = this.trace[i]!;
+      if (t.w < now - 30_000) break;
+      if (t.st === 'following' && t.eMs !== null) errs.push(Math.abs(t.eMs));
+    }
+    if (errs.length < 20) return null;
+    errs.sort((a, b) => a - b);
+    return errs[Math.floor(0.95 * (errs.length - 1))]!;
+  }
+
+  private async mute(): Promise<void> {
+    if (this.muteBusy) return;
+    const prior = this.adapter.volume();
+    if (prior === null) {
+      this.muteNote = "UG's volume isn't known yet, so it wasn't muted: turn UG's volume down yourself.";
+      return;
+    }
+    if (prior === 0) return; // already silent
+    this.muteBusy = true;
+    const r = await this.adapter.control('volume', 0);
+    this.muteBusy = false;
+    if (r.ok) {
+      this.mutedFrom = prior;
+      this.muteNote = null;
+      this.log(`muted UG (was ${prior})`);
+    } else {
+      this.muteNote = `Couldn't mute UG (${r.detail}): turn its volume down yourself.`;
+      this.settings.muteUg = false;
+      this.log(`mute failed: ${r.detail}`);
+    }
+  }
+
+  private async unmute(): Promise<void> {
+    const prior = this.mutedFrom;
+    if (prior === null || this.muteBusy) return;
+    this.mutedFrom = null;
+    this.muteBusy = true;
+    const r = await this.adapter.control('volume', prior);
+    this.muteBusy = false;
+    this.log(r.ok ? `restored UG volume ${prior}` : `restoring UG volume failed: ${r.detail}`);
+    if (!r.ok) this.muteNote = `Couldn't restore UG's volume (${r.detail}): set it back yourself.`;
+  }
+
+  /** The session trace as JSON, for tuning (FR-P6). */
+  exportTrace(): string {
+    const map = this.session.map;
+    const info = this.adapter.tabInfo();
+    return JSON.stringify(
+      {
+        schema: 'ugpa.trace/1',
+        exportedAt: new Date().toISOString(),
+        tab: { id: info.id, title: info.title, artist: info.artist },
+        videoId: this.session.ids?.videoId ?? null,
+        settings: this.settings,
+        profile: this.profiles.active,
+        map: map && { anchors: map.anchors.length, tapMode: map.tapMode, smoothing: map.smoothing ?? 'strong', unsyncedBars: map.unsyncedBars, offsets: map.offsets, updatedAt: map.updatedAt },
+        status: this.view,
+        events: this.events,
+        entries: this.trace,
+      },
+      null,
+      0,
+    );
+  }
+
+  clearTrace(): void {
+    this.trace = [];
+    this.events = [];
+    this.log('trace cleared');
+  }
+
+  get traceLength(): number {
+    return this.trace.length;
+  }
+}
+
+function describe(c: EngineCommand): string {
+  switch (c.t) {
+    case 'seek':
+      return `seek:${c.vSec.toFixed(3)}`;
+    case 'setRate':
+      return `rate:${c.rate.toFixed(4)}`;
+    default:
+      return c.t;
+  }
+}

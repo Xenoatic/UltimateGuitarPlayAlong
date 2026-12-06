@@ -154,3 +154,37 @@ export function parseSyncMap(value: unknown): { ok: true; map: SyncMapV1 } | { o
   if (!m.rawTaps.every((t) => finite(t.vSec))) return { ok: false, reason: 'bad raw tap' };
   return { ok: true, map: m as SyncMapV1 };
 }
+
+export interface TapModeMismatch {
+  /** The mode the taps look like they were made in. */
+  likely: TapMode;
+  /** Median video seconds per tab second between neighbouring anchors (≈ 1 when right). */
+  stretch: number;
+}
+
+/**
+ * Were the taps made in the other mode? Tapping every beat in "Downbeats" mode makes each beat
+ * count as a bar, so the map claims the video runs at about 1/(beats per bar) of the tab's speed;
+ * the reverse gives about (beats per bar)×. Null when the map looks right (or is too short to tell).
+ */
+export function tapModeMismatch(map: Pick<SyncMapV1, 'anchors' | 'tapMode'>, timeline: Timeline): TapModeMismatch | null {
+  const tOf = new Map(slotsFor(timeline, map.tapMode).map((s) => [`${s.bar}:${s.beat}`, s.tSec]));
+  const pts = map.anchors
+    .map((a) => ({ t: tOf.get(`${a.bar}:${a.beat}`), v: a.vSec }))
+    .filter((p): p is { t: number; v: number } => p.t !== undefined)
+    .sort((a, b) => a.t - b.t);
+  const ks: number[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const dt = pts[i]!.t - pts[i - 1]!.t;
+    if (dt > 0) ks.push((pts[i]!.v - pts[i - 1]!.v) / dt);
+  }
+  if (ks.length < 8) return null;
+  ks.sort((a, b) => a - b);
+  const stretch = ks[ks.length >> 1]!;
+  const beatCounts = timeline.bars.map((b) => b.beats.length).sort((a, b) => a - b);
+  const beatsPerBar = beatCounts[beatCounts.length >> 1] ?? 0;
+  if (beatsPerBar < 2) return null;
+  if (map.tapMode === 'downbeat' && stretch < 0.6 && Math.abs(stretch * beatsPerBar - 1) < 0.25) return { likely: 'beat', stretch };
+  if (map.tapMode === 'beat' && stretch > 1.6 && Math.abs(stretch / beatsPerBar - 1) < 0.25) return { likely: 'downbeat', stretch };
+  return null;
+}

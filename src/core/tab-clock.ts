@@ -30,6 +30,8 @@ export interface TabClockReading {
   residualMs: number | null;
   /** Increments at every discontinuity, so schedulers can drop work planned before it. */
   epoch: number;
+  /** How long the current segment has run (wall ms). A young segment's measured rate is unreliable. */
+  segmentAgeMs: number;
 }
 
 interface Reading {
@@ -50,6 +52,8 @@ interface Fit {
 export class TabClock {
   private readonly opts: TabClockOptions;
   private seg: Reading[] = [];
+  /** Wall time the current segment started (null before any reading). */
+  private segStartMs: number | null = null;
   private fit: Fit | null = null;
   private playing = false;
   private nominal = 1;
@@ -96,9 +100,11 @@ export class TabClock {
   push(wallMs: number, sec: number): 'ok' | 'jump' {
     const last = this.seg[this.seg.length - 1];
     if (last && wallMs < last.wallMs) return 'ok'; // out of order: ignore
+    if (this.segStartMs === null) this.segStartMs = wallMs;
     if (!this.playing) {
       const moved = last !== undefined && Math.abs(sec - last.sec) > 0.001;
       if (moved) this.epochCount++;
+      if (moved) this.segStartMs = wallMs;
       this.seg = [{ wallMs, sec }];
       this.fit = null;
       return moved ? 'jump' : 'ok';
@@ -129,7 +135,8 @@ export class TabClock {
   read(wallMs: number): TabClockReading | null {
     const tauSec = this.at(wallMs);
     if (tauSec === null) return null;
-    if (!this.playing) return { tauSec, rate: 0, playing: false, quality: 'paused', residualMs: null, epoch: this.epochCount };
+    const segmentAgeMs = this.segStartMs === null ? 0 : Math.max(0, wallMs - this.segStartMs);
+    if (!this.playing) return { tauSec, rate: 0, playing: false, quality: 'paused', residualMs: null, epoch: this.epochCount, segmentAgeMs };
     return {
       tauSec,
       rate: this.fit ? this.fit.b : this.nominal,
@@ -137,11 +144,13 @@ export class TabClock {
       quality: this.fit ? 'fit' : 'nominal',
       residualMs: this.fit ? this.fit.rmsSec * 1000 : null,
       epoch: this.epochCount,
+      segmentAgeMs,
     };
   }
 
   private restart(seed: Reading[]): void {
     this.seg = seed;
+    this.segStartMs = seed[0]?.wallMs ?? null;
     this.fit = null;
     this.epochCount++;
   }

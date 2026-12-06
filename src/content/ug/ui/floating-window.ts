@@ -31,15 +31,16 @@ export class FloatingWindow {
   readonly body: HTMLDivElement;
   private geom: Geom;
   private minimized = false;
+  private readonly minimizeBtn: HTMLButtonElement;
 
   constructor(
     private readonly container: HTMLElement,
     private readonly opts: FloatingWindowOptions,
   ) {
     this.geom = opts.defaultGeom();
-    const minimizeBtn = button('–', () => this.setMinimized(!this.minimized), 'Minimize');
+    this.minimizeBtn = button('–', () => this.setMinimized(!this.minimized), 'Minimize');
     const closeBtn = button('×', () => this.hide(), 'Close');
-    const titlebar = h('div', { className: 'titlebar' }, h('span', { className: 'title', textContent: opts.title }), minimizeBtn, closeBtn);
+    const titlebar = h('div', { className: 'titlebar', title: 'Drag to move · double-click to minimize or restore' }, h('span', { className: 'title', textContent: opts.title }), this.minimizeBtn, closeBtn);
     const grip = h('div', { className: 'resize', title: 'Resize' });
     this.body = h('div', { className: 'body' });
     this.el = h('div', { className: 'win', hidden: true }, titlebar, this.body, grip);
@@ -47,6 +48,9 @@ export class FloatingWindow {
 
     titlebar.addEventListener('pointerdown', (e) => {
       if (!(e.target instanceof Element && e.target.closest('button'))) this.drag(e, 'move');
+    });
+    titlebar.addEventListener('dblclick', (e) => {
+      if (!(e.target instanceof Element && e.target.closest('button'))) this.setMinimized(!this.minimized);
     });
     grip.addEventListener('pointerdown', (e) => this.drag(e, 'resize'));
     this.el.addEventListener('pointerdown', () => this.raise(), true);
@@ -102,9 +106,12 @@ export class FloatingWindow {
     const vh = window.innerHeight;
     g.w = Math.min(Math.max(g.w, this.opts.minW ?? 240), vw);
     g.h = Math.min(Math.max(g.h, this.opts.minH ?? 140), vh);
-    g.x = Math.min(Math.max(g.x, 0), Math.max(vw - 80, 0));
+    // Keep the whole window on screen, so its title bar buttons can always be reached.
+    g.x = Math.min(Math.max(g.x, 0), Math.max(vw - g.w, 0));
     g.y = Math.min(Math.max(g.y, 0), Math.max(vh - 30, 0));
     this.el.classList.toggle('minimized', this.minimized);
+    this.minimizeBtn.textContent = this.minimized ? '□' : '–';
+    this.minimizeBtn.title = this.minimized ? 'Restore' : 'Minimize';
     Object.assign(this.el.style, {
       left: `${g.x}px`,
       top: `${g.y}px`,

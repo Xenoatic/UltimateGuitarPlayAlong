@@ -36,6 +36,8 @@ button:disabled { opacity: .45; cursor: default; }
 }
 .launcher button { border-radius: 6px 0 0 6px; background: #1e1f22; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
 .launcher button:hover { background: #2b2d31; }
+.launcher select { background: #1e1f22; border-radius: 6px 0 0 6px; max-width: 120px; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+label { cursor: pointer; user-select: none; }
 
 .win {
   position: fixed; pointer-events: auto; display: flex; flex-direction: column;

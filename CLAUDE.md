@@ -6,7 +6,7 @@
 
 ## Current status
 
-**Phase 1 is done** (2026-12-05: the floating player and fine rate control are proven; see ROADMAP). **Phase 0**: exit criteria met (2026-12-05): the probe reports and UG's public bundles revealed and measured the player engine's API (findings log Q1–Q16, adapter design decided). **Phase 2** (UG adapter) is done (2026-12-06): bars, beats and the clock match UG on two tabs; repeats are still untested (findings Q17). **Phase 3** (3a cleanup and map format, 3b Sync window, 3c editor) is built (2026-12-06) and waiting for the user's test; the user said recording and the preview "seemed to work". Update this line when a phase completes.
+**Phase 1 is done** (2026-12-05: the floating player and fine rate control are proven; see ROADMAP). **Phase 0**: exit criteria met (2026-12-05): the probe reports and UG's public bundles revealed and measured the player engine's API (findings log Q1–Q16, adapter design decided). **Phase 2** (UG adapter) is done (2026-12-06): bars, beats and the clock match UG on two tabs; repeats are still untested (findings Q17). **Phase 3** (tap-sync, cleanup, editor, video per tab) is done (2026-12-06, `5ad9967`). **Phase 4** (tab-master playback: `core/sync-engine`, playback loop, Play window, audio setups, auto-mute, trace export) is done (2026-12-06): typical error 2–20 ms on the user's song, 70% and bar jumps fine. Next per ROADMAP: Phase 5a (UG lyrics overlay). Update this line when a phase completes.
 
 **Decided in the Q&A (2026-12-05, PRODUCT §12):**
 
@@ -62,11 +62,12 @@ static/manifest.json        copied to dist/ by build.mjs
 build.mjs                   esbuild: one IIFE bundle per entry point
 src/core/                   pure logic + *.test.ts (youtube-url, samples, tab-clock = UG clock fit,
                             timeline = bars/beats + locate, tap-cleanup = §6.2, syncmap = schema + recompute, syncmap-edit = edits +
-                            undo history, …)
+                            undo history, sync-engine = tab-master controller §6.3, …)
 src/shared/                 protocol.ts (VideoBridge), clock.ts, storage.ts
 src/content/ug/             UG page content script: index.ts, video-client, video-state (video clock), video-window,
                             sync-window (record/preview/punch-in), sync-session (map + undo, shared),
-                            editor-window (canvas sync editor), diagnostics (UG link window), metronome (ClickScheduler +
+                            editor-window (canvas sync editor), playback (tab-master loop, mute, trace),
+                            play-window (HUD + settings), profiles (audio setups), diagnostics (UG link window), metronome (ClickScheduler +
                             metronome), rate-lab (Phase 1 only),
                             probe-panel, tap-capture, ui/ (floating windows, Shadow DOM)
 src/content/ug-main/        MAIN-world script (document_start): always starts the UG bridge; probe/ =

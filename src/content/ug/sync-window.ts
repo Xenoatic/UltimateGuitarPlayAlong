@@ -3,10 +3,10 @@
 // clicks at the anchor times over the video (FR-E5). Also records punch-ins for the editor.
 
 import type { UgAdapter } from '../../adapters/adapter';
-import { fingerprint, fingerprintMatches, recomputeAnchors, slotsFor, SYNCMAP_SCHEMA, type RawTap, type SyncMapV1, type TapMode } from '../../core/syncmap';
-import { punchIn } from '../../core/syncmap-edit';
-import { loadJson, saveJson } from '../../shared/storage';
+import { fingerprint, fingerprintMatches, recomputeAnchors, slotsFor, SYNCMAP_SCHEMA, tapModeMismatch, type RawTap, type SyncMapV1, type TapMode } from '../../core/syncmap';
+import { changeTapMode, punchIn } from '../../core/syncmap-edit';
 import { ClickScheduler } from './metronome';
+import type { Profiles } from './profiles';
 import type { SyncSession } from './sync-session';
 import type { TapCapture } from './tap-capture';
 import { button, h } from './ui/dom';
@@ -14,7 +14,6 @@ import { FloatingWindow } from './ui/floating-window';
 import type { VideoClient } from './video-client';
 import type { VideoState } from './video-state';
 
-const LATENCY_KEY = 'settings:tapLatencyMs';
 /** Seconds of lead-in when jumping the video to a bar. */
 export const LEAD_IN_SEC = 2;
 
@@ -43,10 +42,15 @@ export class SyncWindow {
 
   private readonly stateLine = h('div', { className: 'hint' });
   private readonly mapLine = h('div', { className: 'status' });
+  /** Shown when the taps look like they were made in the other mode. */
+  private readonly modeWarn = h('div', { className: 'status warn' });
+  private readonly modeFixBtn = button('', () => void this.fixTapMode(), 'Re-read your saved taps in the other mode and rebuild the sync (undoable)');
+  private readonly modeFix = h('div', { className: 'row', hidden: true }, this.modeFixBtn);
+  private mismatchFor: { map: SyncMapV1 | null; result: ReturnType<typeof tapModeMismatch> } = { map: null, result: null };
   private readonly firstBar = h('input', { type: 'number', min: '1', value: '1', title: 'The bar of your first tap (as UG numbers it)' });
   private readonly mode = h('select', {}, h('option', { value: 'downbeat', textContent: 'Downbeats' }), h('option', { value: 'beat', textContent: 'Every beat' }));
   private readonly speed = h('select', {}, ...[1, 0.9, 0.75, 0.5].map((s) => h('option', { value: String(s), textContent: `${Math.round(s * 100)}%` })));
-  private readonly latency = h('input', { type: 'number', step: '5', value: '0', title: 'Your tap latency: taps are moved earlier by this much' });
+  private readonly latency = h('input', { type: 'number', step: '5', value: '0', title: "Your tap latency: taps are moved earlier by this much. Saved in the audio setup chosen in the Play window." });
   private readonly recordBtn: HTMLButtonElement;
   private readonly live = h('div', { className: 'bigbar' });
   private readonly flags = h('div', { className: 'flags' });
@@ -62,6 +66,7 @@ export class SyncWindow {
     private readonly video: VideoState,
     private readonly session: SyncSession,
     private readonly tapCapture: TapCapture,
+    private readonly profiles: Profiles,
   ) {
     this.win = new FloatingWindow(container, {
       id: 'sync',
@@ -91,6 +96,8 @@ export class SyncWindow {
     this.win.body.append(
       this.stateLine,
       this.mapLine,
+      this.modeWarn,
+      this.modeFix,
       h('div', { className: 'section', textContent: 'Record' }),
       h('div', { className: 'row' }, h('span', { className: 'k', textContent: 'First tap on bar' }), this.firstBar, this.mode),
       h('div', { className: 'row' }, h('span', { className: 'k', textContent: 'Video speed' }), this.speed, h('span', { className: 'k', textContent: 'Tap latency' }), this.latency, h('span', { className: 'k', textContent: 'ms' })),
@@ -124,9 +131,13 @@ export class SyncWindow {
 
   async init(): Promise<void> {
     await this.win.restore();
-    const latency = await loadJson<number>(LATENCY_KEY);
-    if (typeof latency === 'number') this.latency.value = String(latency);
-    this.latency.addEventListener('change', () => void saveJson(LATENCY_KEY, Number(this.latency.value) || 0));
+    const show = (): void => {
+      // Don't overwrite the field while it's being typed in.
+      if ((this.latency.getRootNode() as Document | ShadowRoot).activeElement !== this.latency) this.latency.value = String(this.profiles.active.tapLatencyMs);
+    };
+    this.profiles.onChange(show);
+    show();
+    this.latency.addEventListener('change', () => void this.profiles.update({ tapLatencyMs: Number(this.latency.value) || 0 }));
     await this.session.load();
   }
 
@@ -272,6 +283,24 @@ export class SyncWindow {
     this.say(`Cleaned up again: ${r.anchors.length} anchors.${this.summary(r.dropped, r.overflow)}`);
   }
 
+  /** The tap-mode check for the current map (cached per map object). */
+  mismatch(): ReturnType<typeof tapModeMismatch> {
+    const m = this.session.map;
+    const timeline = this.adapter.timeline();
+    if (!m || !timeline) return null;
+    if (this.mismatchFor.map !== m) this.mismatchFor = { map: m, result: tapModeMismatch(m, timeline) };
+    return this.mismatchFor.result;
+  }
+
+  private async fixTapMode(): Promise<void> {
+    const timeline = this.adapter.timeline();
+    const mm = this.mismatch();
+    if (!timeline || !mm) return;
+    await this.session.edit((m) => changeTapMode(m, timeline, mm.likely));
+    this.mode.value = mm.likely;
+    this.say(`Re-read your taps as ${mm.likely === 'beat' ? 'every beat' : 'downbeats'}: ${this.session.map?.anchors.length ?? 0} anchors. (Undo in the editor if it's worse.)`);
+  }
+
   // --- Preview
 
   onPreviewChange(listener: () => void): void {
@@ -326,6 +355,15 @@ export class SyncWindow {
         : `Saved map: bars ${bars.length ? `${bars[0]!.bar + 1}–${bars[bars.length - 1]!.bar + 1}` : '–'}, ${m.anchors.length} anchors, ${flagged} flagged · ${new Date(m.updatedAt).toLocaleString()}`;
       this.mapLine.className = stale ? 'status warn' : flagged ? 'status' : 'status ok';
     }
+    const mm = this.mismatch();
+    this.modeWarn.textContent = mm
+      ? mm.likely === 'beat'
+        ? `Your taps look like one per beat, but this sync was saved as "Downbeats" (one tap per bar), so it runs the video at ${mm.stretch.toFixed(2)}× instead of about 1×.`
+        : `Your taps look like one per bar, but this sync was saved as "Every beat", so it runs the video at ${mm.stretch.toFixed(2)}× instead of about 1×.`
+      : '';
+    this.modeWarn.hidden = !mm;
+    this.modeFix.hidden = !mm;
+    this.modeFixBtn.textContent = mm?.likely === 'beat' ? 'Treat my taps as every beat' : 'Treat my taps as downbeats';
     const rec = this.recording;
     if (rec && timeline) {
       const slots = slotsFor(timeline, rec.mode);

@@ -10,8 +10,8 @@
 | 1 | Scaffold + floating YouTube player with fine rate control | **✅ Done** (2026-12-05) | — |
 | 2 | UG adapter (read): timeline, position, play state, speed | **✅ Done** (2026-12-06; repeats untested) | 0 |
 | 2b | Separate YouTube tab transport (+ native PiP window) | Deferred: only if a video won't embed | 1 |
-| 3 | Tap-sync recording, cleanup, editor, storage | **▶ Built (3a–3c): waiting for your test** | 1, 2 |
-| 4 | Tab-master playback, drift correction, audio profiles | Not started | 2, 3 |
+| 3 | Tap-sync recording, cleanup, editor, storage | **✅ Done** (2026-12-06, committed `5ad9967`) | 1, 2 |
+| 4 | Tab-master playback, drift correction, audio profiles | **✅ Done** (2026-12-06) | 2, 3 |
 | 5a | Lyrics overlay with the UG tab's own lyrics, shown early (lead time) | Not started | 2 only, so it can come right after Phase 2 |
 | 5b | Fallback lyric sources: paste + tap, LRCLIB | Not started | 3 |
 | 6 | Polish, settings, export/import, calibration | Not started | 4 |
@@ -271,6 +271,27 @@ At the end of every phase, Claude gives you the exact build command, these steps
 - Pause and resume a few times: no drift builds up.
 
 **Your test checklist:** play two synced songs through at 100% and 70%, loop a section, and click around. Export a session trace from any run that felt off and bring it back.
+
+**What was built (2026-12-06)**
+
+- `core/sync-engine.ts`: `SyncCurve` (τ → video time through the anchors; unsynced bars skipped and run free; outside the anchors it extrapolates with the nearest stretch) and `SyncEngine` (the §6.3 controller). Starts and re-syncs use **cueing**: pause the video, seek it a little ahead of the tab (1.5 × the learnt seek time + 0.1 s), and send play just as the tab gets there, timed between ticks and early by the learnt play delay. So the landing doesn't depend on how long YouTube takes to seek. A paused video already just ahead of the tab is waited for, without a seek. UG pausing pauses the video once; clicking a bar while paused lines the video up. Pausing the video yourself while UG plays isn't fought.
+- `content/ug/playback.ts`: the 20 Hz loop (adapter clock + video samples → engine → VideoBridge), auto-mute of UG (`setGeneralVolume(0)`, restored on pause, when following stops, and on leaving the page; skipped with a note if UG's volume isn't known), and the session trace (last 10 minutes).
+- `content/ug/play-window.ts`: the **Play** window (HUD: state, bar, error, p95 error over 30 s, rate, seeks; settings; audio setups; trace export). `content/ug/profiles.ts`: audio setups (A/V offset + tap latency; the Sync window's tap latency is now the active setup's). The launcher has a **Play** button and a setup switch.
+- Simulation tests (synthetic clocks, seek and play delays, rate error, ads, loops, pause/resume) and a headless Chrome run with a real `<video>`, the real embed script and the real adapter over a fake UG: one seek per start, jump or loop; re-synced within 600 ms (≤ 25 ms off); steady error within ±10 ms at 70%, ±30 ms at 100% (headless timers are jittery); UG muted while playing and restored on pause.
+
+**Your first test (2026-12-06): the video crawled at 0.25×.** The trace showed the engine following its target closely, but the target itself moved at ¼ speed: the map's taps were one per **beat** while saved as **Downbeats**, so each beat counted as a bar. Fixes: the Sync window now spots a tap-mode mix-up and offers **Treat my taps as every beat** (re-reads the saved taps, undoable), and Play won't follow such a map. Also: the feed-forward now uses UG's speed setting (the measured rate is far too low for the first second after Play, because UG's position stands still briefly), and the map's stretch is clamped to 0.5–2×.
+
+**Your second test (2026-12-06): done.** Typical error 2–20 ms per bar (worst ~40 ms), a bar jump re-synced in ~0.3 s, 70% worked well. The intro (before the first tap) ran ~8% slow because the stretch there came from the first tap gap alone; it now uses the median of the first (and last) 8 spans. Windows can be restored by double-clicking the title bar and are kept fully on screen.
+
+**Checklist for this build**
+
+1. Rebuild, reload the extension and the UG tab. Open **Play** (launcher). It should say "Ready: press Play in UG" once the video and the sync are loaded.
+2. Press UG's Play. The video should start in time within about a second, and UG's own sound should go quiet. Watch **Error**: it should stay within ±30 ms; **Seeks** should stay at 1.
+3. Pause and resume a few times; click another bar while playing and while paused. Each time it should be back in time within about a second, one seek each.
+4. Set UG to 70%: the video slows with it (Video rate ≈ 0.7×), still in time. Loop a 4-bar section and let it go round 10 times.
+5. If the video sounds early or late against UG's cursor all the time, adjust **A/V offset** in the Play window (positive = video earlier), and make a second setup if you switch headphones.
+6. When you pause UG, its volume should come back. If it stays silent, raise UG's volume yourself and tell me.
+7. Anything off: press **Export trace** and bring the file back.
 
 ---
 

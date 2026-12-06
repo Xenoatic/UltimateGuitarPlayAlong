@@ -284,6 +284,7 @@ export class UgPageAdapter implements UgAdapter {
       speed: this.clock.speed,
       rate: r.rate,
       quality: r.quality,
+      segmentAgeMs: r.segmentAgeMs,
       residualMs: r.residualMs,
       epoch: r.epoch,
       place: this.built ? locate(this.built, r.tauSec) : null,

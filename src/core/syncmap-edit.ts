@@ -4,7 +4,7 @@
 // Hand-made changes pin the anchors they touch, so re-running the cleanup keeps them.
 
 import { cleanTaps, type CleanupParams } from './tap-cleanup';
-import { recomputeAnchors, slotsFor, SMOOTHING_HALF_WIDTH, type Anchor, type Smoothing, type SyncMapV1 } from './syncmap';
+import { recomputeAnchors, slotsFor, SMOOTHING_HALF_WIDTH, type Anchor, type Smoothing, type SyncMapV1, type TapMode } from './syncmap';
 import type { Timeline } from './timeline';
 
 export interface AnchorKey {
@@ -184,6 +184,19 @@ export function useTaps(map: SyncMapV1, keys: readonly AnchorKey[]): { map: Sync
 export function setSmoothing(map: SyncMapV1, timeline: Timeline, smoothing: Smoothing): SyncMapV1 {
   const m = clone(map);
   m.smoothing = smoothing;
+  m.anchors = recomputeAnchors(m, timeline).anchors;
+  return m;
+}
+
+/**
+ * Re-reads the raw taps in the other mode (e.g. taps made on every beat while "Downbeats" was
+ * chosen). Starts from beat 1 of the first tapped bar. Pins and punch-ins are dropped: they were
+ * placed for the old reading.
+ */
+export function changeTapMode(map: SyncMapV1, timeline: Timeline, mode: TapMode): SyncMapV1 {
+  const m = clone(map);
+  m.tapMode = mode;
+  m.anchors = [];
   m.anchors = recomputeAnchors(m, timeline).anchors;
   return m;
 }
