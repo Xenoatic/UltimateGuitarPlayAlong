@@ -1,0 +1,71 @@
+# CLAUDE.md
+
+## What this is
+
+**UG Play-Along**: a personal Chrome MV3 extension that syncs a YouTube recording of a song to an Ultimate Guitar **Official/Pro** tab. The user taps downbeats once to build a sync map. During playback, UG's player is the master clock, and the video's `playbackRate` (pitch preserved) is steered so the recording stays in time with the tab cursor. It also has a floating lyrics window. The tool is for the user's own use only and is not for the Chrome Web Store.
+
+## Current status
+
+**Phase 0** (waiting for the user's UG captures, docs/INVESTIGATION.md Part 1) **and Phase 1** (scaffold + floating YouTube player + rate lab) are both in progress. Update this line when a phase completes.
+
+**Decided in the Q&A (2026-12-05, PRODUCT §12):**
+
+- Tab-master ("whatever is the easiest").
+- TypeScript + esbuild.
+- UG audio auto-muted during playback.
+- Audio setup profiles (output varies).
+- The user mostly syncs official music videos, which are often embed-blocked, so the separate-tab transport is Phase 2b.
+- Local git only; never push.
+
+## Docs (read before working)
+
+- [docs/PRODUCT.md](docs/PRODUCT.md): spec, glossary, sync math (§6), architecture (§7), decisions D1–D4, risks.
+- [docs/ROADMAP.md](docs/ROADMAP.md): phases, exit criteria, test checklists, the "load unpacked" steps.
+- [docs/INVESTIGATION.md](docs/INVESTIGATION.md): the capture checklist for the user, plus the **findings log**, the source of truth for UG internals.
+
+## How we work
+
+1. **One phase at a time** (ROADMAP.md). Don't start the next phase until the user confirms the current phase's exit criteria pass.
+2. **Investigate before building.** Never guess UG internals (selectors, globals, data fields, endpoints). Use only facts in the INVESTIGATION.md findings log, each with evidence. If a fact is missing, tell the user exactly what to capture.
+3. **End every phase** with: the build command; the load-unpacked steps (chrome://extensions → Developer mode → Load unpacked → `dist/`; ↻ reload the extension and the UG tab after rebuilding); the phase's test checklist; what to report back.
+4. Keep changes small and reviewable. **Ask before adding any runtime dependency.** Dev dependencies stay minimal (typescript, esbuild, vitest).
+5. When the user brings captures, analyse them locally and record the conclusions in the findings log.
+
+## Architecture rules
+
+- `src/core/`: pure TypeScript with no DOM and no `chrome.*`. All sync math lives here: timeline, interpolation, tap cleanup, rate controller, LRC parsing, schema migrations. Unit-tested with Vitest using synthetic clocks.
+- `src/adapters/ug/`: the **only** place that knows about UG (URLs, selectors, globals, data shapes, hooks). Everything else talks to the `UgAdapter` interface (PRODUCT §7.3). Every probe reports success or failure to the diagnostics overlay, and failures are loud, never silent.
+- The MAIN-world script (`ug-main`) contains only probes and hooks, and talks to the isolated world by tagged `window.postMessage`. No app logic there.
+- Video access goes only through the **VideoBridge** protocol (PRODUCT §7.2). Transport A is the embed iframe (primary); transport B is a separate youtube.com/watch tab (fallback). The sync engine must not care which one is in use.
+- Overlays (video window, editor, lyrics, HUD) live in **Shadow DOM**. Never depend on UG's CSS. Window geometry is remembered.
+- Tab-master mode: correct drift by adjusting the rate; seek the video only when the error exceeds the threshold (default 150 ms) or the tab position jumps.
+
+## Conventions
+
+- Unit suffixes in names: `…Sec` for media and tab seconds (float), `…Ms` for wall-clock milliseconds.
+- Wall clock = `performance.timeOrigin + performance.now()`. It can be compared across frames. Every sample is timestamped where it is taken, not where it is received.
+- `bar` means **performed** bar index: 0-based, repeats expanded. Use `writtenBar` + `occurrence` for notation positions.
+- Storage key `syncmap:<ugTabId>:<videoId>`, schema id `ugpa.syncmap/<n>`. Bumping the schema requires a migration in `core` with a test.
+- TypeScript strict, ES2022, latest stable Chrome only. No `eval`, no remote code, no telemetry.
+
+## Commands (created in Phase 1)
+
+`npm install` · `npm run build` (outputs `dist/`, the folder to load unpacked) · `npm run watch` · `npm test` · `npm run typecheck`
+
+## Environment
+
+Windows 11, PowerShell, VS Code, Chrome stable. The user has a UG Pro account; Claude has no UG access, so all UG evidence comes from the user's captures.
+
+## Privacy
+
+`investigation/captures/` (HAR files, saved pages, console logs) is git-ignored and may contain the user's account data. Read these files locally only. Never quote large chunks of them back, and never send their contents to external services. The LRCLIB client sends a generic client name, never user details.
+
+## Known gotchas
+
+- YouTube embeds need a Referer (**Error 153**). Insert the iframe into the UG page's DOM; don't host it inside an extension page.
+- Video owners can disable embedding (common for label music videos). Use the transport B fallback.
+- The IFrame API's `setPlaybackRate` is too coarse. Set `<video>.playbackRate` directly from the embed content script, with `preservesPitch = true`.
+- YouTube can reset the rate (ads, quality changes). Re-apply on `ratechange` and suspend sync while an ad is showing.
+- Space toggles play on both UG and YouTube. While recording, catch the tap key in the capture phase and call `preventDefault`/`stopPropagation`. A click on the iframe steals focus, so the embed script forwards tap keys with timestamps.
+- Repeats, voltas and D.S./coda mean the written bar order ≠ the playback order. Always work on the performed timeline.
+- UG may navigate without a full reload (to be confirmed, Q13). Re-initialize the adapter on URL changes.
