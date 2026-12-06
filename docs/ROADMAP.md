@@ -6,9 +6,9 @@
 
 | Phase | Scope | Status | Needs |
 |---|---|---|---|
-| 0 | Investigation: UG internals, embed feasibility | **▶ Waiting for your captures** | — |
+| 0 | Investigation: UG internals, embed feasibility | **✅ Exit criteria met** (2026-12-05): UG's engine API found and measured (findings log); waiting for your go | — |
 | 1 | Scaffold + floating YouTube player with fine rate control | **✅ Done** (2026-12-05) | — |
-| 2 | UG adapter (read): timeline, position, play state, speed | Next, once captures arrive | 0 |
+| 2 | UG adapter (read): timeline, position, play state, speed | **▶ Built: waiting for your test** | 0 |
 | 2b | Separate YouTube tab transport (+ native PiP window) | Deferred: only if a video won't embed | 1 |
 | 3 | Tap-sync recording, cleanup, editor, storage | Not started | 1, 2 |
 | 4 | Tab-master playback, drift correction, audio profiles | Not started | 2, 3 |
@@ -45,7 +45,7 @@ At the end of every phase, Claude gives you the exact build command, these steps
 
 **Goal.** Replace guesses about UG and the YouTube embed with evidence.
 
-**You do.** Follow [INVESTIGATION.md](INVESTIGATION.md): sanitized HAR captures, saved page, console snippet output, screenshots and a short questionnaire, for one Official tab and one Pro tab. Also the quick YouTube checks (embed availability, rate test).
+**You do.** Use the built-in **UG probe** (the quick path in [INVESTIGATION.md](INVESTIGATION.md)): one probe report plus one sanitized HAR per tab, for one Official tab with lyrics and one Pro tab. The manual checklist there is the fallback. (The YouTube checks are already done; see Phase 1.)
 
 **Claude does.**
 
@@ -104,30 +104,44 @@ At the end of every phase, Claude gives you the exact build command, these steps
 
 ---
 
-## Phase 2: UG adapter (read)
+## Phase 2: UG adapter (read) (▶ built, waiting for your test)
 
-**Goal.** Reliable tab time τ, the performed timeline, play state and speed, from UG, behind the `UgAdapter` interface.
+**Goal.** Reliable tab time τ, bars and beats, play state and speed from UG's player, behind the `UgAdapter` interface ([src/adapters/adapter.ts](../src/adapters/adapter.ts)).
 
-**Build**
+**Built** (design: "Adapter design decision" in [INVESTIGATION.md](INVESTIGATION.md)):
 
-- `src/adapters/ug/`: data, clock and (if found) control probes, as designed in Phase 0.
-- `ug-main` (MAIN world) hooks as required.
-- Performed-timeline builder in `core`: repeats, voltas, D.S./coda, tempo and time-signature changes. Unit tests use fixtures taken from your captures.
-- **Diagnostics overlay:**
-  - shows tab id, bar count, the current performed bar (written bar + occurrence), beat, τ, speed and play state;
-  - shows which probe layers are active;
-  - **Copy diagnostics** button.
-- **Metronome check:** a Web Audio click on every beat computed from τ. If it lines up with UG's cursor and backing track at 100% and 70%, the timeline and the clock are right.
-- Probe the control functions (play, pause, seek, speed, mute) and report which work.
+- `src/adapters/ug/main/bridge.ts` (MAIN world): finds UG's engine, hooks its calls and callbacks, and polls its clock at ~30 Hz; the answers to our own polls never reach UG's UI. It also runs the bar/beat scans and the control tests.
+- `src/adapters/ug/adapter.ts` (isolated world): tab time from `core/tab-clock` (fitted line, measured rate, jump detection) and the bar/beat timeline from `core/timeline`, cached per tab under `timeline:<ugTabId>`; it reports each layer's health.
+- **Diagnostics window** (launcher button **UG link**, whose dot shows the worst layer):
+  - each layer's status;
+  - bar and beat, τ, speed, measured rate;
+  - **Scan bars** and **Scan beats**;
+  - the **metronome check** with an offset slider;
+  - **control tests** (play, pause, ±5 s, speed 70%/100%, mute 2 s);
+  - **Copy diagnostics**.
+- The video window remembers the last video per tab (`lastvideo:<ugTabId>`).
+- No longer needed: our own repeat/volta/D.S. expansion. The engine plays the performed order and reports tab time directly; the scan just records it.
 
 **Done when**
 
-- On 2 Official tabs and 1 Pro tab (at least one with repeats and a tempo or time-signature change), the overlay's bar and beat match UG's cursor for the whole song.
-- The metronome check sounds aligned at 100% and 70%. Estimated τ error < 30 ms.
-- A speed change is reflected within 100 ms. A seek or loop jump is detected within 100 ms.
-- The adapter says clearly which layer failed when you break it (e.g. on a non-Official tab).
+- On 2–3 tabs (ideally one with repeats and one with a tempo or time-signature change), the window's bar and beat match UG's cursor through the song.
+- The metronome check sounds aligned at 100% and 70% (after setting the offset once). Estimated τ error < 30 ms.
+- Speed changes, bar clicks and loop jumps show up within 100 ms.
+- A page without UG's player shows a clear reason in the window.
+- We know which control tests work, and whether UG's own buttons and display follow them.
 
-**Your test checklist:** the same three tabs. Play the song through with the metronome check on, at 100% and 70%, then loop a section and click other bars. Report any bar where the overlay disagrees with UG.
+**Your test checklist**
+
+1. `npm run build`, ↻ the extension, reload the UG tab. Click **UG link**: every layer should be ✓ except Timeline.
+2. Pause UG, turn UG's loop **off**, click **Scan bars** (the cursor runs through the song and comes back), then **Scan beats**.
+3. Play. Watch "Bar n of N · beat b": does it match UG's cursor? Turn on **Metronome check**: do the clicks land on UG's beats (high click = bar start)? If they're all early or late, slide the offset until they line up and note the value.
+4. Repeat at 70% speed. Then click other bars and loop a section: the bar display should jump with UG.
+5. Try each **control test** and note whether UG's own play button, time display, speed display and volume follow.
+6. Load a YouTube video in **Video**, reload the page: the video link should be filled in again.
+7. Click **Copy diagnostics** and paste the result into a file in `investigation/captures/` (or into the chat).
+8. If you can, repeat steps 2–4 on a tab with repeats (repeat signs, voltas) and one with a tempo or time-signature change.
+
+**Report back:** the diagnostics, the metronome offset you settled on, any bar where the display disagreed with UG, and which control tests worked.
 
 ---
 

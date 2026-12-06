@@ -1,4 +1,5 @@
-// Floating YouTube player window (FR-V1, FR-V2, D1 transport A).
+// Floating YouTube player window (FR-V1, FR-V2, D1 transport A). Remembers the last video
+// per UG tab (`lastvideo:<ugTabId>`), falling back to the last video overall.
 
 import { parseYouTubeUrl } from '../../core/youtube-url';
 import { loadJson, saveJson } from '../../shared/storage';
@@ -19,6 +20,8 @@ export class VideoWindow {
   constructor(
     container: HTMLElement,
     private readonly client: VideoClient,
+    /** The current UG tab id, if the page is a tab. */
+    private readonly tabId: () => string | null,
   ) {
     this.win = new FloatingWindow(container, {
       id: 'video',
@@ -46,8 +49,16 @@ export class VideoWindow {
 
   async init(): Promise<void> {
     await this.win.restore();
-    const last = await loadJson<string>('ui:lastVideoUrl');
+    await this.prefill();
+  }
+
+  /** Fills in the video last used with this tab (or, failing that, the last one overall). */
+  async prefill(): Promise<void> {
+    const id = this.tabId();
+    const forTab = id ? await loadJson<string>(`lastvideo:${id}`) : undefined;
+    const last = forTab ?? (await loadJson<string>('ui:lastVideoUrl'));
     if (last) this.input.value = last;
+    if (forTab) this.setStatus('This is the video you last used with this tab. Press Load.');
   }
 
   private load(): void {
@@ -57,6 +68,8 @@ export class VideoWindow {
       return;
     }
     void saveJson('ui:lastVideoUrl', this.input.value.trim());
+    const id = this.tabId();
+    if (id) void saveJson(`lastvideo:${id}`, this.input.value.trim());
 
     const params = new URLSearchParams({ autoplay: '1', playsinline: '1', rel: '0' });
     if (ref.startSec > 0) params.set('start', String(Math.floor(ref.startSec)));

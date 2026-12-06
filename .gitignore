@@ -3,3 +3,4 @@ dist/
 # UG/YouTube captures may contain personal account data: never commit
 investigation/captures/
 *.har
+ugpa-probe-*.json

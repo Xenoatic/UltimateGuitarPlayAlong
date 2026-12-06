@@ -6,7 +6,7 @@
 
 ## Current status
 
-**Phase 1 is done** (2026-12-05: the floating player and fine rate control are proven; see ROADMAP). **Phase 0** is waiting for the user's UG captures (docs/INVESTIGATION.md Part 1); **Phase 2** (UG adapter) starts when they arrive. Update this line when a phase completes.
+**Phase 1 is done** (2026-12-05: the floating player and fine rate control are proven; see ROADMAP). **Phase 0**: exit criteria met (2026-12-05): the probe reports and UG's public bundles revealed and measured the player engine's API (findings log Q1–Q16, adapter design decided). **Phase 2** (UG adapter) is built (2026-12-06) and waiting for the user's test (ROADMAP checklist). Update this line when a phase completes.
 
 **Decided in the Q&A (2026-12-05, PRODUCT §12):**
 
@@ -60,12 +60,20 @@ Run typecheck and tests before telling the user a phase is ready. Claude can't r
 ```
 static/manifest.json        copied to dist/ by build.mjs
 build.mjs                   esbuild: one IIFE bundle per entry point
-src/core/                   pure logic + *.test.ts (youtube-url, samples, …)
+src/core/                   pure logic + *.test.ts (youtube-url, samples, tab-clock = UG clock fit,
+                            timeline = bars/beats + locate, …)
 src/shared/                 protocol.ts (VideoBridge), clock.ts, storage.ts
-src/content/ug/             UG page content script: index.ts, video-client, video-window,
-                            rate-lab (Phase 1 only), tap-capture, ui/ (floating windows, Shadow DOM)
+src/content/ug/             UG page content script: index.ts, video-client, video-window, diagnostics
+                            (UG link window), metronome (click check), rate-lab (Phase 1 only),
+                            probe-panel, tap-capture, ui/ (floating windows, Shadow DOM)
+src/content/ug-main/        MAIN-world script (document_start): always starts the UG bridge; probe/ =
+                            UG probe recorder, inert unless armed via localStorage 'ugpa.probe.armedAt'
 src/content/yt-embed/       VideoBridge server inside the youtube.com/embed iframe
-src/adapters/ug/            (Phase 2) the only UG-specific code
+src/adapters/adapter.ts     the UgAdapter interface (PRODUCT §7.3) everything else uses
+src/adapters/ug/            the only UG-specific code: adapter.ts (isolated world, UgPageAdapter),
+                            protocol.ts (bridge messages), tab-url.ts, main/bridge.ts (MAIN-world hooks,
+                            polling, scans, control), main/xtz-locate.ts (finds UG's player engine)
+static/icons/               extension icons (PNG), rendered from tools/render-icons.mjs (also writes assets/icon.svg)
 ```
 
 ## Environment
@@ -74,7 +82,7 @@ Windows 11, PowerShell, VS Code, Chrome stable. The user has a UG Pro account; C
 
 ## Privacy
 
-`investigation/captures/` (HAR files, saved pages, console logs) is git-ignored and may contain the user's account data. Read these files locally only. Never quote large chunks of them back, and never send their contents to external services. The LRCLIB client sends a generic client name, never user details.
+`investigation/captures/` (probe reports, HAR files, saved pages, console logs) is git-ignored and may contain the user's account data. Read these files locally only. Never quote large chunks of them back, and never send their contents to external services. The LRCLIB client sends a generic client name, never user details.
 
 ## Known gotchas
 
@@ -85,3 +93,4 @@ Windows 11, PowerShell, VS Code, Chrome stable. The user has a UG Pro account; C
 - Space toggles play on both UG and YouTube. While recording, catch the tap key in the capture phase and call `preventDefault`/`stopPropagation`. A click on the iframe steals focus, so the embed script forwards tap keys with timestamps.
 - Repeats, voltas and D.S./coda mean the written bar order ≠ the playback order. Always work on the performed timeline.
 - UG may navigate without a full reload (to be confirmed, Q13). Re-initialize the adapter on URL changes.
+- UG's engine: key everything on `sec` (tab time), never on `measureIndex` (it depends on the selected part). The bar scan only covers UG's loop region while the loop is on. Measure the tab rate from samples; don't trust the nominal speed (the engine glitched once after speed changes while paused).

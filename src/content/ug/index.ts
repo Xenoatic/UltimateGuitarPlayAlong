@@ -1,7 +1,11 @@
 // UG page content script (isolated world). Runs at document_start so the tap-key
 // listeners are in place before UG's; the UI is built once the DOM exists.
-// Phase 1: launcher, floating video window, rate lab. The UG adapter comes in Phase 2.
+// Phase 2: the UG adapter and its diagnostics window. Phase 1: floating video window and
+// rate lab. Phase 0: the UG probe panel.
 
+import { UgPageAdapter } from '../../adapters/ug/adapter';
+import { Diagnostics, overallState } from './diagnostics';
+import { ProbePanel } from './probe-panel';
 import { RateLab } from './rate-lab';
 import { TapCapture } from './tap-capture';
 import { button, h } from './ui/dom';
@@ -10,6 +14,8 @@ import { VideoClient } from './video-client';
 import { VideoWindow } from './video-window';
 
 const tapCapture = new TapCapture();
+const adapter = new UgPageAdapter();
+adapter.start();
 
 async function mountUi(): Promise<void> {
   const host = document.createElement('ugpa-root');
@@ -20,14 +26,32 @@ async function mountUi(): Promise<void> {
   document.documentElement.append(host);
 
   const client = new VideoClient();
-  const videoWindow = new VideoWindow(root, client);
+  const videoWindow = new VideoWindow(root, client, () => adapter.tabId);
+  const diagnostics = new Diagnostics(root, adapter);
   const rateLab = new RateLab(root, client, tapCapture);
+  const probePanel = new ProbePanel(root);
+
+  // The launcher's dot shows the adapter's worst layer at a glance (fails loudly, PRODUCT §7.3).
+  const dot = h('span', { className: 'dot waiting', textContent: '●' });
+  const diagButton = button('', () => diagnostics.win.toggle(), "Show or hide the UG connection's diagnostics");
+  diagButton.append(dot, 'UG link');
+  const updateDot = (): void => {
+    dot.className = `dot ${overallState(adapter.layers())}`;
+  };
+  adapter.onChange((change) => {
+    updateDot();
+    if (change === 'tab') void videoWindow.prefill();
+  });
+  window.setInterval(updateDot, 1000);
+
   root.append(
     h('div', { className: 'launcher' },
       button('Video', () => videoWindow.win.toggle(), 'Show or hide the YouTube window'),
-      button('Rate lab', () => rateLab.win.toggle(), 'Show or hide the rate lab')),
+      diagButton,
+      button('Rate lab', () => rateLab.win.toggle(), 'Show or hide the rate lab'),
+      button('UG probe', () => probePanel.win.toggle(), "Record how UG's player works (investigation tool)")),
   );
-  await Promise.all([videoWindow.init(), rateLab.init()]);
+  await Promise.all([videoWindow.init(), diagnostics.init(), rateLab.init(), probePanel.init()]);
 }
 
 if (document.readyState === 'loading') {

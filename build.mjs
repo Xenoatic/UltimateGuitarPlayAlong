@@ -13,6 +13,7 @@ await cp('static', outdir, { recursive: true });
 /** @type {import('esbuild').BuildOptions} */
 const options = {
   entryPoints: {
+    'ug-main': 'src/content/ug-main/index.ts',
     'ug-content': 'src/content/ug/index.ts',
     'yt-embed': 'src/content/yt-embed/index.ts',
   },
