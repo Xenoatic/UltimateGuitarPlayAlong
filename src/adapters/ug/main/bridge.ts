@@ -7,7 +7,8 @@
 //   dispatch a Redux update for each one.
 // - Events: play status, play-head jumps, loop, speed (seen in UG's SetPlaybackSpeed calls),
 //   volume, and the score summary from onScoreLoaded.
-// - Scans: bar/beat start times by stepping the engine, then restoring the position.
+// - Bar scan: rewind, read the clock (the song start: rewind fires no position event), then step
+//   bar by bar; afterwards the position is restored. The step skips bars with no notes.
 // - Control tests: play, pause, seek, speed, volume through the api, for Phase 2's report.
 
 import { BRIDGE_VERSION, isBridgeConnect, type BridgeCommand, type BridgeEvent, type ControlAction, type EngineInfo, type ScanKind, type ScanPoint, type ScoreInfo, type TabMeta } from '../protocol';
@@ -21,17 +22,21 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 
 const POLL_MS = 33;
 const PAUSED_POLL_EVERY = 8; // ~4 Hz while not playing
-const LOCATE_FAST_MS = 150;
+// Look for the player often while the page loads: UG loads the score right after creating its
+// player, and the score summary (onScoreLoaded) is sent only once. Checking once a second missed it.
+const LOCATE_FAST_MS = 50;
 const LOCATE_SLOW_MS = 1000;
+/** Keep checking fast this long after start even with no player yet (UG builds it after page load). */
+const LOCATE_FAST_FOR_MS = 120_000;
 const LOCATE_FAIL_AFTER_MS = 60_000;
 const WATCHDOG_MS = 2000;
 const SCAN_STEP_TIMEOUT_MS = 300;
-const SCAN_MAX_STEPS: Record<ScanKind, number> = { bar: 2000, beat: 8000 };
+const SCAN_MAX_STEPS = 2000;
 const SCORE_JSON_CAP = 300_000;
 
 const REQUIRED_METHODS = [
   '_wasmCallSafe', 'play', 'pause', 'rewind', 'requestPlaybackSecond', 'setPlayPositionByTime', 'setPlaybackSpeed',
-  'setGeneralVolume', 'movePlaybackPositionToNextMeasure', 'movePlaybackPositionToNextBit',
+  'setGeneralVolume', 'movePlaybackPositionToNextMeasure',
 ];
 const REQUIRED_CALLBACKS = [
   'onPlaybackSecondResponse', 'onPlaybackPositionChanged', 'onPlaybackStatusChanged', 'onPlayHeadPositionSet',
@@ -55,6 +60,7 @@ export class UgBridge {
   private positionCount = 0;
   private lastPosition: unknown[] = [];
   private pollTick = 0;
+  private readonly startedMs = performance.now();
 
   start(): void {
     window.addEventListener('message', (e) => {
@@ -101,7 +107,8 @@ export class UgBridge {
     if (!document.getElementById('xtz_canvas')) {
       this.canvasSinceMs = null;
       this.setEngine('waiting', "no UG player on this page (yet)");
-      window.setTimeout(() => this.locateLoop(), LOCATE_SLOW_MS);
+      const early = performance.now() - this.startedMs < LOCATE_FAST_FOR_MS;
+      window.setTimeout(() => this.locateLoop(), early ? LOCATE_FAST_MS : LOCATE_SLOW_MS);
       return;
     }
     this.canvasSinceMs ??= wallMs();
@@ -266,7 +273,7 @@ export class UgBridge {
     }
   }
 
-  /** Steps the engine bar by bar (or beat by beat) from the start, then restores the position. */
+  /** Steps the engine bar by bar from the song start, then restores the position. */
   private async scan(kind: ScanKind): Promise<void> {
     const api = this.api;
     const fail = (detail: string): void => this.send({ t: 'scan', kind, state: 'failed', steps: 0, detail });
@@ -274,7 +281,7 @@ export class UgBridge {
     if (this.scanning) return fail('A scan is already running.');
     if (this.status === 0) return fail("Pause UG's player first.");
     if (this.loop === true) return fail("Turn off UG's loop first: it limits the scan to the loop.");
-    const stepMethod = kind === 'bar' ? 'movePlaybackPositionToNextMeasure' : 'movePlaybackPositionToNextBit';
+    const stepMethod = 'movePlaybackPositionToNextMeasure';
     for (const m of ['rewind', stepMethod, 'setPlayPositionByTime']) {
       if (typeof api[m] !== 'function') return fail(`api.${m} is missing.`);
     }
@@ -297,8 +304,13 @@ export class UgBridge {
     };
     try {
       await step('rewind');
+      if (points.length === 0) {
+        // Rewind fired no position event (Phase 2 test): read where it went.
+        this.requestSecond();
+        if (this.lastSec !== null) points.push({ sec: this.lastSec, measureIndex: null });
+      }
       let misses = 0;
-      for (let i = 0; i < SCAN_MAX_STEPS[kind] && misses < 3; i++) {
+      for (let i = 0; i < SCAN_MAX_STEPS && misses < 3; i++) {
         misses = (await step(stepMethod)) ? 0 : misses + 1;
         if (i % 20 === 0) this.send({ t: 'scan', kind, state: 'running', steps: points.length, detail: '' });
       }
@@ -346,6 +358,8 @@ function summarizeScore(raw: unknown): ScoreInfo {
     keys: Object.keys(parsed),
     durationRaw: num(parsed.duration),
     startTempoBpm: num(parsed.startTempoBpm),
+    nmeasures: num(parsed.nmeasures),
+    haveAnacrusis: typeof parsed.haveAnacrusis === 'boolean' ? parsed.haveAnacrusis : null,
     marks: marks.map((m) => ({ name: String(m.name ?? ''), time: num(m.time) ?? NaN })).filter((m) => Number.isFinite(m.time)),
     parts: parts.map((p) => String(p.partName ?? '')),
     json: json.length > SCORE_JSON_CAP ? `${json.slice(0, SCORE_JSON_CAP)}…(truncated, ${json.length} chars)` : json,

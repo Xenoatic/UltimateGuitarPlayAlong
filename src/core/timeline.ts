@@ -1,6 +1,13 @@
 // The performed timeline of a tab: bar and beat start times in tab seconds (100% speed), in
-// playback order. Built from the engine's bar scan and, if run, its beat scan
-// (INVESTIGATION.md Q2). Pure: no DOM, no UG specifics beyond plain numbers.
+// playback order. Built from the engine's bar scan (INVESTIGATION.md Q2). Pure: no DOM, no UG
+// specifics beyond plain numbers.
+//
+// Bars: the scan's "next bar" step skips bars with no notes (a multi-bar rest block, and an empty
+// bar after it), so one scanned span can hold several bars. Such a span is split into bars of a
+// length the song uses elsewhere.
+// Beats: the engine has no beat step we can use (its "next bit" step moves note by note), so the
+// beat length comes from the tempo if known, otherwise from the bar lengths: the beat that divides
+// (nearly) every bar evenly and is closest to 120 bpm.
 
 export interface TimelineBar {
   /** Performed bar index, 0-based. */
@@ -9,15 +16,18 @@ export interface TimelineBar {
   durSec: number;
   /** Beat start times; beats[0] is the bar start. */
   beats: number[];
-  /** The beats were derived by an equal split, not scanned. */
-  beatsEstimated: boolean;
-  /** This bar came from splitting a longer scanned span (a collapsed multi-bar rest). */
+  /** The bar isn't a whole number of beats: only its downbeat is reliable. */
+  beatsUneven: boolean;
+  /** This bar came from splitting a longer scanned span (bars the scan skipped). */
   split: boolean;
 }
 
 export interface Timeline {
   bars: TimelineBar[];
   endSec: number;
+  /** Beat length in tab seconds, or null if unknown (then bars have only a downbeat). */
+  beatSec: number | null;
+  beatSource: 'tempo' | 'bar lengths' | null;
   /** Things the user or Claude should know: shown in diagnostics. */
   problems: string[];
 }
@@ -25,19 +35,24 @@ export interface Timeline {
 export interface TimelineInput {
   /** Bar start times in the order the scan produced them. */
   barStarts: readonly number[];
-  /** Beat start times from the beat scan, if it was run. */
-  beatStarts?: readonly number[] | null;
   /** The score's end in tab seconds, if known. */
   endSec?: number | null;
-  /** Tempo used to estimate beats when there is no beat scan. */
+  /** The tempo (quarter notes per minute), if known. */
   tempoBpm?: number | null;
 }
 
 /** Two scan times closer than this are the same point. */
 const SAME_SEC = 0.005;
-/** A bar this many times longer than its neighbours is treated as a collapsed rest. */
+/** A bar this many times longer than its neighbours holds bars the scan skipped. */
 const SPLIT_RATIO = 1.8;
 const MAX_BEATS = 16;
+/** A bar length within this fraction of a whole number of beats counts as whole. */
+const BEAT_FIT = 0.06;
+/** Beat lengths tried when inferring: 40–240 bpm. */
+const MIN_BEAT_SEC = 0.25;
+const MAX_BEAT_SEC = 1.5;
+/** Share of bars that must be whole numbers of the inferred beat. */
+const INFER_MIN_SHARE = 0.9;
 
 const fmt = (s: number): string => `${s.toFixed(2)} s`;
 
@@ -62,10 +77,47 @@ function clean(times: readonly number[], what: string, problems: string[]): numb
   return out;
 }
 
+/** Bar lengths the song uses, most common first (lengths within 2% are one group). */
+export function commonLengths(durs: readonly number[]): number[] {
+  const groups: { sum: number; n: number }[] = [];
+  for (const d of durs) {
+    if (!(d > 0)) continue;
+    const g = groups.find((x) => Math.abs(d - x.sum / x.n) <= 0.02 * (x.sum / x.n));
+    if (g) {
+      g.sum += d;
+      g.n++;
+    } else groups.push({ sum: d, n: 1 });
+  }
+  return groups.sort((a, b) => b.n - a.n).map((g) => g.sum / g.n);
+}
+
+const fitsWhole = (d: number, unit: number): boolean => {
+  const n = Math.round(d / unit);
+  return n >= 1 && Math.abs(d - n * unit) <= BEAT_FIT * unit;
+};
+
+/** The beat length that divides (nearly) every bar evenly and is closest to 120 bpm, or null. */
+export function inferBeatSec(durs: readonly number[]): number | null {
+  const lengths = durs.filter((d) => d > 0);
+  const main = commonLengths(lengths)[0];
+  if (main === undefined) return null;
+  let best: number | null = null;
+  for (let n = 1; n <= MAX_BEATS; n++) {
+    const p = main / n;
+    if (p < MIN_BEAT_SEC || p > MAX_BEAT_SEC) continue;
+    const share = lengths.filter((d) => fitsWhole(d, p)).length / lengths.length;
+    if (share < INFER_MIN_SHARE) continue;
+    if (best === null || Math.abs(Math.log(p / 0.5)) < Math.abs(Math.log(best / 0.5))) best = p;
+  }
+  return best;
+}
+
 export function buildTimeline(input: TimelineInput): Timeline {
   const problems: string[] = [];
   const starts = clean(input.barStarts, 'bar', problems);
-  if (starts.length === 0) return { bars: [], endSec: input.endSec ?? 0, problems: [...problems, 'The bar scan found no bars.'] };
+  if (starts.length === 0) {
+    return { bars: [], endSec: input.endSec ?? 0, beatSec: null, beatSource: null, problems: [...problems, 'The bar scan found no bars.'] };
+  }
 
   // Durations; the last bar runs to the score's end if that is known.
   const durs = starts.map((s, i) => (i + 1 < starts.length ? starts[i + 1]! - s : NaN));
@@ -79,17 +131,19 @@ export function buildTimeline(input: TimelineInput): Timeline {
   }
   durs[durs.length - 1] = endSec - last;
 
-  // Collapsed multi-bar rests: split a span that is a whole multiple of its neighbours.
+  // Spans holding skipped bars: split into the local bar length, or else another length the song uses.
+  const common = commonLengths(durs);
   const spans: { startSec: number; durSec: number; split: boolean }[] = [];
   starts.forEach((s, i) => {
     const d = durs[i]!;
     const around = durs.slice(Math.max(0, i - 4), i).concat(durs.slice(i + 1, i + 5)).filter(Number.isFinite);
     const local = median(around);
     if (Number.isFinite(local) && local > 0 && d >= SPLIT_RATIO * local) {
-      const n = Math.round(d / local);
-      if (n >= 2 && Math.abs(d - n * local) <= 0.1 * local) {
+      const unit = [local, ...common].find((c) => c > 0 && d >= SPLIT_RATIO * c && Math.abs(d - Math.round(d / c) * c) <= 0.03 * c);
+      if (unit !== undefined) {
+        const n = Math.round(d / unit);
         for (let k = 0; k < n; k++) spans.push({ startSec: s + (k * d) / n, durSec: d / n, split: true });
-        problems.push(`${fmt(s)}–${fmt(s + d)} looked like a ${n}-bar rest and was split into ${n} bars.`);
+        problems.push(`${fmt(s)}–${fmt(s + d)} held ${n} bars the scan skipped (rests); split into ${n} bars of ${fmt(d / n)}.`);
         return;
       }
       problems.push(`The bar at ${fmt(s)} is unusually long (${fmt(d)}).`);
@@ -97,24 +151,29 @@ export function buildTimeline(input: TimelineInput): Timeline {
     spans.push({ startSec: s, durSec: d, split: false });
   });
 
-  const beatStarts = input.beatStarts ? clean(input.beatStarts, 'beat', problems) : null;
-  const beatSec = input.tempoBpm && input.tempoBpm > 0 ? 60 / input.tempoBpm : null;
-  let estimated = 0;
+  // Beats.
+  let beatSec: number | null = null;
+  let beatSource: Timeline['beatSource'] = null;
+  if (input.tempoBpm && input.tempoBpm > 0) {
+    beatSec = 60 / input.tempoBpm;
+    beatSource = 'tempo';
+  } else {
+    beatSec = inferBeatSec(spans.map((s) => s.durSec));
+    if (beatSec !== null) beatSource = 'bar lengths';
+    else problems.push('No tempo, and the bar lengths fit no common beat: only downbeats are known.');
+  }
+  let uneven = 0;
   const bars = spans.map((span, index): TimelineBar => {
-    const end = span.startSec + span.durSec;
-    if (beatStarts) {
-      const inside = beatStarts.filter((b) => b >= span.startSec - SAME_SEC && b < end - SAME_SEC);
-      if (inside.length > 0 && Math.abs(inside[0]! - span.startSec) <= SAME_SEC * 2) {
-        return { index, ...span, beats: [span.startSec, ...inside.slice(1)], beatsEstimated: false };
-      }
+    const whole = beatSec !== null && fitsWhole(span.durSec, beatSec);
+    if (!whole) {
+      if (beatSec !== null) uneven++;
+      return { index, ...span, beats: [span.startSec], beatsUneven: beatSec !== null };
     }
-    estimated++;
-    const n = beatSec ? Math.min(MAX_BEATS, Math.max(1, Math.round(span.durSec / beatSec))) : 1;
-    return { index, ...span, beats: Array.from({ length: n }, (_, k) => span.startSec + (k * span.durSec) / n), beatsEstimated: true };
+    const n = Math.min(MAX_BEATS, Math.round(span.durSec / beatSec!));
+    return { index, ...span, beats: Array.from({ length: n }, (_, k) => span.startSec + (k * span.durSec) / n), beatsUneven: false };
   });
-  if (beatStarts && estimated) problems.push(`${estimated} bar(s) had no matching beats in the beat scan; their beats are estimated.`);
-  if (!beatStarts && !beatSec) problems.push('No beat scan and no tempo: only downbeats are known.');
-  return { bars, endSec, problems };
+  if (uneven) problems.push(`${uneven} bar(s) aren't a whole number of beats: only their downbeat is used.`);
+  return { bars, endSec, beatSec, beatSource, problems };
 }
 
 export interface TimelinePlace {

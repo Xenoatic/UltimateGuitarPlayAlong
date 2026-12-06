@@ -10,21 +10,21 @@ import type { AdapterChange, AdapterLayer, ControlAction, ControlResult, ScanKin
 import { BRIDGE_VERSION, type BridgeCommand, type BridgeConnect, type BridgeEvent, type EngineInfo, type ScanPoint, type ScoreInfo, type TabMeta } from './protocol';
 import { parseUgTabId } from './tab-url';
 
-const TIMELINE_SCHEMA = 'ugpa.timeline/1';
+// v2: the scan includes the song start (v1 scans missed it, so v1 caches are ignored: rescan).
+const TIMELINE_SCHEMA = 'ugpa.timeline/2';
 const CONNECT_RETRY_MS = 1000;
 const CONNECT_GIVE_UP_MS = 6000;
 const CONTROL_TIMEOUT_MS = 2000;
 const LOG_CAP = 200;
 
 /** Stored under `timeline:<ugTabId>`. */
-interface TimelineCacheV1 {
+interface TimelineCacheV2 {
   schema: typeof TIMELINE_SCHEMA;
   tabId: string;
   savedAt: string;
   /** The score's duration as the engine reported it; a different value means the tab changed. */
   scoreDurationRaw: number | null;
   barStarts: number[];
-  beatStarts: number[] | null;
 }
 
 interface LogEntry {
@@ -57,7 +57,6 @@ export class UgPageAdapter implements UgAdapter {
   private lastJump: { wallMs: number; sec: number; cause: string } | null = null;
   private sampleTimes: number[] = [];
   private barScan: ScanPoint[] | null = null;
-  private beatScan: ScanPoint[] | null = null;
   private timelineSource: 'cache' | 'scan' | null = null;
   /** Score duration stored with the cached timeline, to check it when the score arrives. */
   private cachedDurationRaw: number | null = null;
@@ -137,7 +136,6 @@ export class UgPageAdapter implements UgAdapter {
         if (this.timelineSource === 'cache' && this.cachedDurationRaw !== null && e.score.durationRaw !== null && e.score.durationRaw !== this.cachedDurationRaw) {
           this.note('timeline', 'cached timeline is for another version of this tab: rescan');
           this.barScan = null;
-          this.beatScan = null;
           this.timelineSource = null;
         }
         this.note('score', `duration ${String(e.score.durationRaw)}, ${String(e.score.startTempoBpm)} bpm, ${e.score.parts.length} parts`);
@@ -198,8 +196,7 @@ export class UgPageAdapter implements UgAdapter {
     this.scanning = { kind: e.kind, state: e.state, steps: e.steps, detail: e.detail };
     if (e.state !== 'running') this.note('scan', `${e.kind}: ${e.state} ${e.detail}`);
     if (e.state === 'done' && e.points) {
-      if (e.kind === 'bar') this.barScan = e.points;
-      else this.beatScan = e.points;
+      this.barScan = e.points;
       this.timelineSource = 'scan';
       this.rebuild();
       void this.saveTimeline();
@@ -213,7 +210,6 @@ export class UgPageAdapter implements UgAdapter {
     } else {
       this.built = buildTimeline({
         barStarts: this.barScan.map((p) => p.sec),
-        beatStarts: this.beatScan?.map((p) => p.sec) ?? null,
         endSec: scoreEndSec(this.score?.durationRaw ?? null),
         tempoBpm: this.score?.startTempoBpm ?? null,
       });
@@ -224,7 +220,7 @@ export class UgPageAdapter implements UgAdapter {
   private async loadCachedTimeline(): Promise<void> {
     const id = this.currentTabId;
     if (!id) return;
-    const cached = await loadJson<TimelineCacheV1>(`timeline:${id}`);
+    const cached = await loadJson<TimelineCacheV2>(`timeline:${id}`);
     if (id !== this.currentTabId || cached?.schema !== TIMELINE_SCHEMA || this.timelineSource === 'scan') return;
     const known = this.score?.durationRaw ?? null;
     if (known !== null && cached.scoreDurationRaw !== null && known !== cached.scoreDurationRaw) {
@@ -232,7 +228,6 @@ export class UgPageAdapter implements UgAdapter {
       return;
     }
     this.barScan = cached.barStarts.map((sec) => ({ sec, measureIndex: null }));
-    this.beatScan = cached.beatStarts?.map((sec) => ({ sec, measureIndex: null })) ?? null;
     this.timelineSource = 'cache';
     this.cachedDurationRaw = cached.scoreDurationRaw;
     this.note('timeline', `loaded from cache (${cached.savedAt})`);
@@ -242,13 +237,12 @@ export class UgPageAdapter implements UgAdapter {
   private async saveTimeline(): Promise<void> {
     const id = this.currentTabId;
     if (!id || !this.barScan) return;
-    const record: TimelineCacheV1 = {
+    const record: TimelineCacheV2 = {
       schema: TIMELINE_SCHEMA,
       tabId: id,
       savedAt: new Date().toISOString(),
       scoreDurationRaw: this.score?.durationRaw ?? null,
       barStarts: this.barScan.map((p) => p.sec),
-      beatStarts: this.beatScan?.map((p) => p.sec) ?? null,
     };
     await saveJson(`timeline:${id}`, record);
   }
@@ -256,7 +250,6 @@ export class UgPageAdapter implements UgAdapter {
   private resetTab(): void {
     this.clock = new TabClock();
     this.barScan = null;
-    this.beatScan = null;
     this.built = null;
     this.timelineSource = null;
     this.score = null;
@@ -375,18 +368,24 @@ export class UgPageAdapter implements UgAdapter {
       else layers.push({ name: 'Clock', state: 'ok', detail: `${perSec.toFixed(0)} readings/s, ${r.quality}${r.residualMs !== null ? `, ±${r.residualMs.toFixed(0)} ms` : ''}` });
       layers.push(
         this.score
-          ? { name: 'Score info', state: 'ok', detail: `${this.score.parts.length} parts, ${String(this.score.startTempoBpm ?? '?')} bpm` }
+          ? { name: 'Score info', state: 'ok', detail: `${this.score.parts.length} parts, ${String(this.score.startTempoBpm ?? '?')} bpm, UG counts ${String(this.score.nmeasures ?? '?')} bars${this.score.haveAnacrusis ? ', starts with a pickup bar' : ''}` }
           : { name: 'Score info', state: 'warn', detail: 'not received (the player loaded before we hooked it): bars still work; reload to get it' },
       );
     }
     const t = this.built;
     if (!t) layers.push({ name: 'Timeline', state: 'waiting', detail: 'no bar scan yet: pause UG, turn its loop off, click "Scan bars"' });
     else {
-      const estimated = t.bars.filter((b) => b.beatsEstimated).length;
+      // Skipped rests that were split are expected, not a warning.
+      const worrying = t.problems.filter((p) => !/the scan skipped/.test(p));
+      // UG's own bar count (onScoreLoaded nmeasures) is the check on the scan and the rest splitting.
+      const ugBars = this.score?.nmeasures ?? null;
+      const countCheck = ugBars === null ? '' : ugBars === t.bars.length ? ', same as UG' : `, but UG counts ${ugBars}`;
+      if (ugBars !== null && ugBars !== t.bars.length) worrying.push('bar count differs from UG');
+      const beats = t.beatSec === null ? 'downbeats only' : `beat ${t.beatSec.toFixed(3)} s = ♩ ${(60 / t.beatSec).toFixed(0)} (from ${t.beatSource})`;
       layers.push({
         name: 'Timeline',
-        state: t.problems.length ? 'warn' : 'ok',
-        detail: `${t.bars.length} bars from ${this.timelineSource ?? '?'}; beats ${estimated === 0 ? 'scanned' : estimated === t.bars.length ? 'estimated' : `${estimated} bars estimated`}${t.problems.length ? `; ${t.problems.length} note(s)` : ''}`,
+        state: worrying.length ? 'warn' : 'ok',
+        detail: `${t.bars.length} bars from ${this.timelineSource ?? '?'}${countCheck}; ${beats}${t.problems.length ? `; ${t.problems.length} note(s)` : ''}`,
       });
     }
     return layers;
@@ -418,12 +417,13 @@ export class UgPageAdapter implements UgAdapter {
             source: this.timelineSource,
             bars: t.bars.length,
             endSec: t.endSec,
+            beatSec: t.beatSec,
+            beatSource: t.beatSource,
             problems: t.problems,
-            firstBars: t.bars.slice(0, 12).map((b) => ({ startSec: b.startSec, durSec: b.durSec, beats: b.beats.length, estimated: b.beatsEstimated, split: b.split })),
+            firstBars: t.bars.slice(0, 12).map((b) => ({ startSec: b.startSec, durSec: b.durSec, beats: b.beats.length, uneven: b.beatsUneven, split: b.split })),
           }
         : null,
       barScan: pick(this.barScan),
-      beatScan: pick(this.beatScan),
       scanState: this.scanning,
       controls: this.controlLog,
       log: this.log.slice(-80),

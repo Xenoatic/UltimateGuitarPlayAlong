@@ -61,9 +61,14 @@ export function getWebpackRequire(win: object): WebpackRequire | null {
   return box.req;
 }
 
-/** The id of the module whose factory contains `marker`, or null. Reads factory source only. */
-export function findModuleId(req: WebpackRequire, marker: string): string | null {
+/**
+ * The id of the module whose factory contains `marker`, or null. Reads factory source only.
+ * With `skip`, ids already in it are not read again and every id read is added (for polling).
+ */
+export function findModuleId(req: WebpackRequire, marker: string, skip?: Set<string>): string | null {
   for (const id of Object.keys(req.m)) {
+    if (skip?.has(id)) continue;
+    skip?.add(id);
     const factory = req.m[id];
     if (typeof factory !== 'function') continue;
     let source: string;
@@ -79,6 +84,8 @@ export function findModuleId(req: WebpackRequire, marker: string): string | null
 
 let cachedRequire: WebpackRequire | null = null;
 let serviceModuleId: string | null = null;
+/** Module ids already searched for the marker (factories don't change once registered). */
+let searchedIds = new Set<string>();
 
 /**
  * Locates the XTZ service, its api and the Emscripten Module. Call it only once UG's player
@@ -89,7 +96,7 @@ export function locateXtz(win: object): XtzLocateResult {
   // Cached: every getWebpackRequire() call leaves an entry in UG's chunk array.
   const req = (cachedRequire ??= getWebpackRequire(win));
   if (!req) return { ok: false, reason: `webpack runtime not found (${UG_CHUNK_GLOBAL})` };
-  serviceModuleId ??= findModuleId(req, XTZ_SERVICE_MARKER);
+  serviceModuleId ??= findModuleId(req, XTZ_SERVICE_MARKER, searchedIds);
   if (serviceModuleId === null) return { ok: false, reason: 'XTZ service module not loaded (yet?)' };
   let exports: unknown;
   try {
@@ -110,4 +117,5 @@ export function locateXtz(win: object): XtzLocateResult {
 export function resetXtzLocateCache(): void {
   cachedRequire = null;
   serviceModuleId = null;
+  searchedIds = new Set();
 }

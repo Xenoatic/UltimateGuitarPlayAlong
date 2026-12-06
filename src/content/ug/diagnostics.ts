@@ -61,8 +61,7 @@ export class Diagnostics {
       this.grid,
       h('div', { className: 'section', textContent: 'Timeline' }),
       h('div', { className: 'row' },
-        button('Scan bars', () => this.adapter.scan('bar'), "Steps UG's cursor through every bar, then puts it back. Pause UG and turn its loop off first."),
-        button('Scan beats', () => this.adapter.scan('beat'), 'Same, beat by beat (slower). Run after "Scan bars".')),
+        button('Scan bars', () => this.adapter.scan('bar'), "Steps UG's cursor through every bar, then puts it back. Pause UG and turn its loop off first.")),
       this.scanLine,
       h('div', { className: 'section', textContent: 'Metronome check' }),
       h('div', { className: 'row' }, this.metroButton, this.offset, this.offsetLabel),
@@ -112,7 +111,11 @@ export class Diagnostics {
     }
     this.controlLine.textContent = `${label}…`;
     const r = await this.adapter.control(action, v ?? undefined);
-    this.controlLine.textContent = `${label}: ${r.ok ? 'sent' : 'FAILED'} (${r.detail}) ${r.ok ? "Did UG's own buttons and display follow? Note it for your report." : ''}`;
+    // Speed goes straight to UG's audio engine, so UG's speed control isn't told (Phase 2 test).
+    const followUp = action === 'speed'
+      ? "The audio speed changes, but UG's own speed display won't: it isn't told about this change. Use UG's control to set speed for real."
+      : "Did UG's own buttons and display follow? Note it for your report.";
+    this.controlLine.textContent = `${label}: ${r.ok ? 'sent' : 'FAILED'} (${r.detail}) ${r.ok ? followUp : ''}`;
   }
 
   private async muteTest(): Promise<void> {
@@ -186,7 +189,7 @@ export class Diagnostics {
       : s.state === 'running'
         ? `Scanning ${s.kind}s… ${s.steps} so far`
         : s.state === 'done'
-          ? `${s.kind === 'bar' ? 'Bar' : 'Beat'} scan done: ${s.detail}.`
-          : `${s.kind === 'bar' ? 'Bar' : 'Beat'} scan failed: ${s.detail}`;
+          ? `Bar scan done: ${s.detail}.`
+          : `Bar scan failed: ${s.detail}`;
   }
 }

@@ -39,7 +39,8 @@ export interface AdapterLayer {
   detail: string;
 }
 
-export type ScanKind = 'bar' | 'beat';
+/** Only bars: the engine's beat step moves note by note, so beats come from the bar lengths. */
+export type ScanKind = 'bar';
 
 export interface ScanState {
   kind: ScanKind;

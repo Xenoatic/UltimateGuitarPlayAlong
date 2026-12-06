@@ -18,7 +18,8 @@ export interface BridgeConnect {
 export const isBridgeConnect = (d: unknown): d is BridgeConnect =>
   typeof d === 'object' && d !== null && (d as { ugpaBridge?: unknown }).ugpaBridge === 'connect';
 
-// Scans: 'bar' steps with movePlaybackPositionToNextMeasure, 'beat' with movePlaybackPositionToNextBit.
+// Scans: 'bar' steps with movePlaybackPositionToNextMeasure (from the song start, read after rewind).
+// No beat scan: movePlaybackPositionToNextBit moves note by note, not beat by beat (Phase 2 test).
 
 export interface ScanPoint {
   sec: number;
@@ -49,6 +50,10 @@ export interface ScoreInfo {
   keys: string[];
   durationRaw: number | null;
   startTempoBpm: number | null;
+  /** UG's own bar count (onScoreLoaded `nmeasures`; seen 2026-12-06, meaning to be confirmed). */
+  nmeasures: number | null;
+  /** onScoreLoaded `haveAnacrusis`: the score starts with a pickup bar. */
+  haveAnacrusis: boolean | null;
   marks: { name: string; time: number }[];
   parts: string[];
   /** The raw JSON, truncated for very long scores. For diagnostics. */

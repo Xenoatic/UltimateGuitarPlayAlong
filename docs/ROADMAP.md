@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 0 | Investigation: UG internals, embed feasibility | **✅ Exit criteria met** (2026-12-05): UG's engine API found and measured (findings log); waiting for your go | — |
 | 1 | Scaffold + floating YouTube player with fine rate control | **✅ Done** (2026-12-05) | — |
-| 2 | UG adapter (read): timeline, position, play state, speed | **▶ Built: waiting for your test** | 0 |
+| 2 | UG adapter (read): timeline, position, play state, speed | **✅ Done** (2026-12-06; repeats untested) | 0 |
 | 2b | Separate YouTube tab transport (+ native PiP window) | Deferred: only if a video won't embed | 1 |
 | 3 | Tap-sync recording, cleanup, editor, storage | Not started | 1, 2 |
 | 4 | Tab-master playback, drift correction, audio profiles | Not started | 2, 3 |
@@ -104,7 +104,7 @@ At the end of every phase, Claude gives you the exact build command, these steps
 
 ---
 
-## Phase 2: UG adapter (read) (▶ built, waiting for your test)
+## Phase 2: UG adapter (read) (✅ done 2026-12-06)
 
 **Goal.** Reliable tab time τ, bars and beats, play state and speed from UG's player, behind the `UgAdapter` interface ([src/adapters/adapter.ts](../src/adapters/adapter.ts)).
 
@@ -115,7 +115,7 @@ At the end of every phase, Claude gives you the exact build command, these steps
 - **Diagnostics window** (launcher button **UG link**, whose dot shows the worst layer):
   - each layer's status;
   - bar and beat, τ, speed, measured rate;
-  - **Scan bars** and **Scan beats**;
+  - **Scan bars** (beats come from the bar lengths: UG's beat step moves note by note, findings Q17);
   - the **metronome check** with an offset slider;
   - **control tests** (play, pause, ±5 s, speed 70%/100%, mute 2 s);
   - **Copy diagnostics**.
@@ -133,7 +133,7 @@ At the end of every phase, Claude gives you the exact build command, these steps
 **Your test checklist**
 
 1. `npm run build`, ↻ the extension, reload the UG tab. Click **UG link**: every layer should be ✓ except Timeline.
-2. Pause UG, turn UG's loop **off**, click **Scan bars** (the cursor runs through the song and comes back), then **Scan beats**.
+2. Pause UG, turn UG's loop **off**, click **Scan bars** (the cursor runs through the song and comes back).
 3. Play. Watch "Bar n of N · beat b": does it match UG's cursor? Turn on **Metronome check**: do the clicks land on UG's beats (high click = bar start)? If they're all early or late, slide the offset until they line up and note the value.
 4. Repeat at 70% speed. Then click other bars and loop a section: the bar display should jump with UG.
 5. Try each **control test** and note whether UG's own play button, time display, speed display and volume follow.
@@ -142,6 +142,13 @@ At the end of every phase, Claude gives you the exact build command, these steps
 8. If you can, repeat steps 2–4 on a tab with repeats (repeat signs, voltas) and one with a tempo or time-signature change.
 
 **Report back:** the diagnostics, the metronome offset you settled on, any bar where the display disagreed with UG, and which control tests worked.
+
+**Result (2026-12-06).** Tested on Father Christmas (4/4 and 6/4 at 150) and Christmas Wrapping (4/4 and a 3/4 bar at 115):
+
+- Bars and beats match UG's cursor; the bar count equals UG's own (`nmeasures`).
+- The metronome lines up at 0 ms offset, and loops don't confuse it.
+- Play, pause and seek work. Speed changes the audio, but UG's speed display doesn't follow.
+- **Still open:** a tab with repeats (none available yet); recheck when one turns up (findings Q17).
 
 ---
 

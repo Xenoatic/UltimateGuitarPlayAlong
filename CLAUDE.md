@@ -6,7 +6,7 @@
 
 ## Current status
 
-**Phase 1 is done** (2026-12-05: the floating player and fine rate control are proven; see ROADMAP). **Phase 0**: exit criteria met (2026-12-05): the probe reports and UG's public bundles revealed and measured the player engine's API (findings log Q1–Q16, adapter design decided). **Phase 2** (UG adapter) is built (2026-12-06) and waiting for the user's test (ROADMAP checklist). Update this line when a phase completes.
+**Phase 1 is done** (2026-12-05: the floating player and fine rate control are proven; see ROADMAP). **Phase 0**: exit criteria met (2026-12-05): the probe reports and UG's public bundles revealed and measured the player engine's API (findings log Q1–Q16, adapter design decided). **Phase 2** (UG adapter) is done (2026-12-06): bars, beats and the clock match UG on two tabs; repeats are still untested (findings Q17). Next: Phase 3, once the user says go. Update this line when a phase completes.
 
 **Decided in the Q&A (2026-12-05, PRODUCT §12):**
 
@@ -93,4 +93,4 @@ Windows 11, PowerShell, VS Code, Chrome stable. The user has a UG Pro account; C
 - Space toggles play on both UG and YouTube. While recording, catch the tap key in the capture phase and call `preventDefault`/`stopPropagation`. A click on the iframe steals focus, so the embed script forwards tap keys with timestamps.
 - Repeats, voltas and D.S./coda mean the written bar order ≠ the playback order. Always work on the performed timeline.
 - UG may navigate without a full reload (to be confirmed, Q13). Re-initialize the adapter on URL changes.
-- UG's engine: key everything on `sec` (tab time), never on `measureIndex` (it depends on the selected part). The bar scan only covers UG's loop region while the loop is on. Measure the tab rate from samples; don't trust the nominal speed (the engine glitched once after speed changes while paused).
+- UG's engine: key everything on `sec` (tab time), never on `measureIndex` (it depends on the selected part). The bar scan only covers UG's loop region while the loop is on. Measure the tab rate from samples; don't trust the nominal speed (the engine glitched once after speed changes while paused). The bar step skips bars with no notes (rest blocks), rewind fires no position event, and the "next bit" step moves note by note (findings Q17).
