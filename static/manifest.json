@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "UG Play-Along",
+  "version": "0.1.0",
+  "description": "Personal tool: play along with a YouTube recording synced to an Ultimate Guitar Official/Pro tab.",
+  "minimum_chrome_version": "120",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["https://*.ultimate-guitar.com/*"],
+      "js": ["ug-content.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.youtube.com/embed/*", "https://www.youtube-nocookie.com/embed/*"],
+      "js": ["yt-embed.js"],
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ]
+}

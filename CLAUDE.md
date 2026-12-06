@@ -6,7 +6,7 @@
 
 ## Current status
 
-**Phase 0** (waiting for the user's UG captures, docs/INVESTIGATION.md Part 1) **and Phase 1** (scaffold + floating YouTube player + rate lab) are both in progress. Update this line when a phase completes.
+**Phase 1 is done** (2026-12-05: the floating player and fine rate control are proven; see ROADMAP). **Phase 0** is waiting for the user's UG captures (docs/INVESTIGATION.md Part 1); **Phase 2** (UG adapter) starts when they arrive. Update this line when a phase completes.
 
 **Decided in the Q&A (2026-12-05, PRODUCT §12):**
 
@@ -14,8 +14,9 @@
 - TypeScript + esbuild.
 - UG audio auto-muted during playback.
 - Audio setup profiles (output varies).
-- The user mostly syncs official music videos, which are often embed-blocked, so the separate-tab transport is Phase 2b.
+- The user mostly syncs official music videos. All of those tested embed fine, so the separate-tab transport (Phase 2b) is deferred until a video won't embed.
 - Local git only; never push.
+- Lyrics: the UG tab's own lyrics are the primary source, shown with a lead time (default 1.0 s, real seconds) so each line appears before it is sung. YouTube captions are hidden while the lyrics window is on. A UG-lyrics overlay can come right after Phase 2 (Phase 5a).
 
 ## Docs (read before working)
 
@@ -48,9 +49,24 @@
 - Storage key `syncmap:<ugTabId>:<videoId>`, schema id `ugpa.syncmap/<n>`. Bumping the schema requires a migration in `core` with a test.
 - TypeScript strict, ES2022, latest stable Chrome only. No `eval`, no remote code, no telemetry.
 
-## Commands (created in Phase 1)
+## Commands
 
-`npm install` · `npm run build` (outputs `dist/`, the folder to load unpacked) · `npm run watch` · `npm test` · `npm run typecheck`
+`npm install` · `npm run build` (outputs `dist/`, the folder to load unpacked) · `npm run watch` · `npm test` (Vitest) · `npm run typecheck` (tsc)
+
+Run typecheck and tests before telling the user a phase is ready. Claude can't run Chrome here, so in-browser behaviour is verified by the user with the phase's test checklist.
+
+## Layout
+
+```
+static/manifest.json        copied to dist/ by build.mjs
+build.mjs                   esbuild: one IIFE bundle per entry point
+src/core/                   pure logic + *.test.ts (youtube-url, samples, …)
+src/shared/                 protocol.ts (VideoBridge), clock.ts, storage.ts
+src/content/ug/             UG page content script: index.ts, video-client, video-window,
+                            rate-lab (Phase 1 only), tap-capture, ui/ (floating windows, Shadow DOM)
+src/content/yt-embed/       VideoBridge server inside the youtube.com/embed iframe
+src/adapters/ug/            (Phase 2) the only UG-specific code
+```
 
 ## Environment
 

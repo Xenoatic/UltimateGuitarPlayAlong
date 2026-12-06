@@ -1,6 +1,6 @@
 # UG Play-Along: Product Spec
 
-> Draft v0.2 · 2026-12-05 · Phase 0 (waiting for captures) and Phase 1 (in progress) · Personal tool, not for the Chrome Web Store. Decisions from the Q&A are in §12.
+> Draft v0.3 · 2026-12-05 · Phase 1 done · Phase 0 waiting for captures · Personal tool, not for the Chrome Web Store. Decisions from the Q&A are in §12.
 
 ## 1. Summary
 
@@ -130,10 +130,12 @@ Export one sync map or all of them as JSON. Import merges by (tab id, video id) 
 
 - **FR-L1.** A floating lyrics window: draggable and resizable. The current line is highlighted karaoke-style, with an optional progress fill across the line, and the next line is shown below. Font size and opacity are adjustable.
 - **FR-L2.** Lyric sources, in order of preference:
-  1. lyrics embedded in the UG tab data (aligned to beats, so no tapping), if present;
-  2. pasted lyrics, with line starts tapped using the same tap engine;
-  3. time-synced lyrics from LRCLIB, searched by artist, title and duration, with an offset slider.
+  1. **the UG tab's own lyrics: the primary source** (your call, 2026-12-05). They are aligned to beats, so no tapping is needed;
+  2. pasted lyrics, with line starts tapped using the same tap engine (fallback for tabs without lyrics);
+  3. time-synced lyrics from LRCLIB, searched by artist, title and duration, with an offset slider (fallback).
 - **FR-L3.** Line timing is stored in the sync map, in video time (or tab position for source 1).
+- **FR-L4.** **Lead time:** each line becomes current *before* it is sung, so you can read ahead. The default is 1.0 s, adjustable from 0 to 3 s in 0.1 s steps. The lead is in real seconds, so at 70% speed you still get the full lead to read.
+- **FR-L5.** YouTube's own captions in the player are hidden while the lyrics window is on, with a setting to keep them. (The "lyrics" seen in Phase 1 testing were YouTube's captions.)
 
 ### 5.8 Settings
 
@@ -193,7 +195,7 @@ Rules:
 - **UG-embedded:** syllables or lines sit on beats → tab time → the display uses τ.
 - **Pasted and tapped:** the line-start taps are in video time.
 - **LRCLIB:** LRC timestamps are in recording time. A user offset (the video may have an intro) converts them to video time.
-- **Display:** the current line is the last line with start ≤ now. Its progress is (now − start) / (next start − start).
+- **Display:** the current line is the last line with (start − lead) ≤ now, where *lead* is the FR-L4 lead time converted to that line's timebase: × UG speed *s* for tab time, × the current video rate for video time. Its progress is (now − start) / (next start − start), clamped to 0–1, so the fill only starts moving when the singing starts.
 
 ## 7. Architecture
 
@@ -291,7 +293,7 @@ This is an interface sketch. The final shape is decided after Phase 0.
 | Keyboard | Clicking the iframe steals focus; the embed script forwards the tap key | Focus is split across windows |
 | Exposure to YouTube UI changes | Lower: the embed player is plain | Higher: the watch page changes often |
 
-**Decision: A as the primary transport (Phase 1), and B early, in Phase 2b.** You mostly use official music videos, which often have embedding disabled, so B is needed before tap-sync (Phase 3). Both sit behind the VideoBridge protocol, so the sync engine doesn't care which one is in use.
+**Decision: A as the primary transport.** Phase 1 verified it on 2026-12-05: every official music video you tried played in the floating window. **B is deferred:** it gets built only when a video you need refuses to embed (Phase 2b). Both sit behind the VideoBridge protocol, so the sync engine doesn't care which one is in use.
 
 **B can still give a floating window.** The `<video>` on the YouTube tab can be shown in Chrome's native picture-in-picture window, which floats always on top and can be resized. You open it from Chrome's media controls in the toolbar, or with the YouTube page's right-click → Picture in picture. It is the same element, so rate control keeps working. To verify in Phase 2b: PiP plus rate control together, and whether entering PiP needs a click on the YouTube tab itself.
 
@@ -329,7 +331,7 @@ Why: MV3 content scripts can't load ES modules directly, so there are several en
 | R1 | UG renders the notation on canvas, so there is no DOM cursor to observe | Clock layer 3 is unavailable | Data and clock layers 1–2; found in Phase 0 |
 | R2 | UG exposes position only coarsely (per beat or bar) | Jittery τ | Interpolate with the tempo model plus an α-β filter |
 | R3 | Repeats and jumps (D.S., coda, voltas) | Wrong T_n | A performed timeline with (written bar, occurrence); test fixtures from captures |
-| R4 | Embedding disabled on many music videos (**likely for you: mostly official videos**) | No video in transport A | Transport B in Phase 2b, with native PiP as the floating window; or pick another upload (lyric video, "Topic" art track) |
+| R4 | Embedding disabled on some music videos (all the official videos you tested on 2026-12-05 embedded fine) | No video in transport A | Deferred transport B (Phase 2b), with native PiP as the floating window; or pick another upload (lyric video, "Topic" art track) |
 | R5 | YouTube resets `playbackRate` (ads, quality switch, its own UI) | Drift, rate fights | Re-apply on `ratechange`; detect the ad state and pause sync |
 | R6 | Frequent rate changes cause audible artifacts | Sound quality | Rate hysteresis, smooth interpolation; listening test in Phase 1 |
 | R7 | Error 153 or UG's CSP blocks the embed | Transport A blocked | Insert the iframe into UG's DOM; DNR rule for the CSP; fall back to B |
@@ -387,7 +389,7 @@ Why: MV3 content scripts can't load ES modules directly, so there are several en
 | Q&A-3 | UG's own audio during playback | Mute automatically | FR-P7. |
 | Q&A-4 | Stack | TypeScript + esbuild | D3. |
 | Q&A-5 | UG account | Pro/paid | Captures come from a working interactive player. |
-| Q&A-6 | Typical videos | Official music videos | Embedding is often disabled, so transport B moves to Phase 2b (D1, R4). Still do the Share → Embed check (INVESTIGATION.md step 6). |
+| Q&A-6 | Typical videos | Official music videos | Every one you tested embeds fine in Phase 1, so transport B is deferred (D1, R4). |
 | Q&A-7 | Start Phase 1 before the captures? | Yes | Phase 1 runs alongside Phase 0. |
 | Q&A-8 | Version control | Local git repo | Captures and HAR files are git-ignored. Nothing is pushed. |
 

@@ -1,0 +1,19 @@
+{
+  "name": "ug-play-along",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal Chrome extension: play along with a YouTube recording synced to an Ultimate Guitar Official/Pro tab.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

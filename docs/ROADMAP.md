@@ -7,21 +7,22 @@
 | Phase | Scope | Status | Needs |
 |---|---|---|---|
 | 0 | Investigation: UG internals, embed feasibility | **▶ Waiting for your captures** | — |
-| 1 | Scaffold + floating YouTube player with fine rate control | **▶ In progress** | Runs alongside 0 |
-| 2 | UG adapter (read): timeline, position, play state, speed | Not started | 0 |
-| 2b | Separate YouTube tab transport (+ native PiP window) | Not started | 1 |
-| 3 | Tap-sync recording, cleanup, editor, storage | Not started | 1, 2, 2b |
+| 1 | Scaffold + floating YouTube player with fine rate control | **✅ Done** (2026-12-05) | — |
+| 2 | UG adapter (read): timeline, position, play state, speed | Next, once captures arrive | 0 |
+| 2b | Separate YouTube tab transport (+ native PiP window) | Deferred: only if a video won't embed | 1 |
+| 3 | Tap-sync recording, cleanup, editor, storage | Not started | 1, 2 |
 | 4 | Tab-master playback, drift correction, audio profiles | Not started | 2, 3 |
-| 5 | Lyrics overlay (UG / paste+tap / LRCLIB) | Not started | 3 |
+| 5a | Lyrics overlay with the UG tab's own lyrics, shown early (lead time) | Not started | 2 only, so it can come right after Phase 2 |
+| 5b | Fallback lyric sources: paste + tap, LRCLIB | Not started | 3 |
 | 6 | Polish, settings, export/import, calibration | Not started | 4 |
 | 7 | Optional: "tab follows video" mode | Not started | 2 (control) |
 
-Decided in the Q&A (PRODUCT §12): tab leads; TypeScript + esbuild; UG audio auto-muted; audio setup profiles; your videos are mostly official music videos, so the separate-tab transport moves up to Phase 2b.
+Decided in the Q&A (PRODUCT §12): tab leads; TypeScript + esbuild; UG audio auto-muted; audio setup profiles; UG's own lyrics with a lead time. Your official music videos all embed fine, so the separate-tab transport (2b) is deferred.
 
 **Decision gates**
 
 - **After Phase 0:** pick the adapter strategy (which data, clock and control layers to use).
-- **After Phase 1:** does transport A work for the songs that do allow embedding? Your Share → Embed results show how many songs need 2b.
+- **After Phase 1 (passed 2026-12-05):** transport A works for all the songs tested, so 2b is deferred.
 - **After Phase 2:** can UG be driven (seek and speed)? That decides whether Phase 7 is possible, and in which form.
 - **After Phase 4:** if rate steering sounds bad on some songs, decide whether to build Phase 7.
 
@@ -62,7 +63,9 @@ At the end of every phase, Claude gives you the exact build command, these steps
 
 ---
 
-## Phase 1: Scaffold + floating YouTube player with fine rate control
+## Phase 1: Scaffold + floating YouTube player with fine rate control (✅ done)
+
+**Result (2026-12-05).** All exit criteria passed. Measured rate 1.0370 over 58 s at 1.037 (−0.002%); pitch fine at 0.9 and 1.1; the wobble sounds clean; 0 YouTube overrides; cross-frame clock agreement 0.0–0.3 ms; taps captured in both frames; all official music videos tested embed fine. Details: INVESTIGATION.md, Q15.
 
 **Goal.** Prove the riskiest YouTube-side assumption: continuous, pitch-preserving rate control of an embedded video on a UG page.
 
@@ -88,12 +91,16 @@ At the end of every phase, Claude gives you the exact build command, these steps
 
 **Your test checklist**
 
-1. Open any UG Official tab → click the launcher → paste a song URL → the video plays in the floating window.
-2. Drag and resize the window, reload the page: the geometry is kept.
-3. Rate lab: set 1.037 and read the measured rate after 60 s. Set 0.9 and 1.1 and listen for pitch changes.
+1. Open any UG Official tab → click **Video** on the right edge of the page → paste a song link → **Load**. The video plays in the floating window. (In Phase 1 the launcher shows on every UG page.)
+2. Drag and resize the window, then reload the page: the geometry is kept.
+3. Click **Rate lab**:
+   - set 1.037 and wait about 60 s; **Measured rate** should read 1.037 ± 0.002 (**Deviation** under ±0.2%);
+   - set 0.9 and 1.1 and listen for pitch changes;
+   - **Samples/s** should be about 20 and **Sample age** 0–10 ms. If Sample age is negative or large, the frames' clocks disagree; report the value.
+   - **YouTube overrides** counts how often YouTube reset our rate (we re-apply it). Report it if it keeps climbing.
 4. Run the wobble test with headphones and describe what you hear.
-5. Click inside the video, then press the tap key: the tap counter still increments.
-6. Try 3–5 of your songs and report which fail and with what message.
+5. Turn on **Tap test**, then tap Space along with the beat, once with the UG page focused and once after clicking inside the video. Taps should count in both cases (shown as "page" / "video"), and UG's player shouldn't start. The Δ values show how regular your taps are.
+6. Try 3–5 of your songs and report which fail and with what message from the status line.
 
 ---
 
@@ -124,7 +131,9 @@ At the end of every phase, Claude gives you the exact build command, these steps
 
 ---
 
-## Phase 2b: Separate YouTube tab transport
+## Phase 2b: Separate YouTube tab transport (deferred)
+
+> Deferred on 2026-12-05: every official music video tested in Phase 1 embedded fine. Build this when a video you need shows "Playback on other websites has been disabled" or a similar error.
 
 **Goal.** Play videos that have embedding disabled (common for official music videos), with the same fine rate control, ideally in a floating window.
 
@@ -202,19 +211,32 @@ At the end of every phase, Claude gives you the exact build command, these steps
 
 ---
 
-## Phase 5: Lyrics overlay
+## Phase 5a: Lyrics overlay with UG's own lyrics
 
-**Goal.** Karaoke-style current and next line in a floating window.
+**Goal.** Karaoke-style current and next line in a floating window, from the UG tab's own lyrics, appearing a little before they are sung.
+
+**Why it can come early.** UG's lyrics sit on the tab's beats, and Phase 2 already gives tab time τ. So this needs neither tap-sync nor the video, and it stays in step with the video once Phase 4 makes the video follow the tab.
 
 **Build**
 
+- Read the lyrics (syllables or lines on beats) through the UG adapter. Phase 0 must confirm where they live (Q3).
+- Group syllables into lines; if UG has no line breaks, use bar or phrase boundaries.
 - Lyrics window: drag and resize, font size, opacity, current-line highlight with progress fill, next-line preview.
-- **Source 1:** lyrics embedded in the UG tab data, aligned to beats (only if Phase 0 finds them).
-- **Source 2:** paste lyrics, then tap line starts (reuses the recorder); editable line times.
-- **Source 3:** LRCLIB search and get through the service worker (artist and title from UG, duration from the video), a candidate picker, and an offset slider.
-- Lyrics stored inside the sync map.
+- **Lead time** (FR-L4): default 1.0 s, a slider from 0 to 3 s, in real seconds at any UG speed.
+- Hide YouTube's captions in the player while the lyrics window is on (FR-L5).
 
-**Done when** each source works on at least one song, the highlight lands within about 100 ms of the sung line start, and the window layout is remembered.
+**Done when** on a tab with lyrics, each line appears about the lead time before it is sung, at 100% and at 70%; the next line is always visible; and the window layout is remembered.
+
+**Your test checklist:** play a tab that has lyrics at 100% and 70%, and try lead times of 0.5 s, 1 s and 2 s. Tell me which lead feels right.
+
+## Phase 5b: Fallback lyric sources
+
+For tabs without UG lyrics:
+
+- **Paste + tap:** paste lyrics, then tap line starts (reuses the Phase 3 recorder); line times are editable.
+- **LRCLIB:** search and get through the service worker (artist and title from UG, duration from the video), a candidate picker, and an offset slider.
+
+Both are stored inside the sync map and use the same lead time and window.
 
 **Your test checklist:** set up lyrics from LRCLIB on one song (adjusting the offset), and from paste + tap on another.
 

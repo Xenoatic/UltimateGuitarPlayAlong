@@ -19,7 +19,7 @@ The console snippets below are read-only. They only inspect the page and print r
 
 ## Step 0: Pick two test tabs
 
-1. **An Official tab**, ideally with repeats (repeat signs or voltas) and a tempo or time-signature change. Example URL shape: `…/tab/<artist>/<song>-official-<id>`.
+1. **An Official tab that shows lyrics under the notation** (UG's lyrics are the primary lyric source). Ideally it also has repeats (repeat signs or voltas) and a tempo or time-signature change. Example URL shape: `…/tab/<artist>/<song>-official-<id>`.
 2. **A Pro (Guitar Pro) tab**, URL ending in `…-guitar-pro-<id>`.
 
 Write both URLs into `investigation/captures/notes.md`.
@@ -286,7 +286,7 @@ Every answer must cite its evidence: file plus JSON path, request URL, or bundle
 | Q12 | Front-end framework and bundle fingerprint (for change detection) | open | | |
 | Q13 | URL patterns, tab id extraction, SPA navigation | open | | |
 | Q14 | Official vs Pro differences that matter to the adapter | open | | |
-| Q15 | YouTube: embed availability for your songs; rate test result | open | | |
+| Q15 | YouTube: embed availability for your songs; rate test result | **answered** | **Transport A works on UG:** the embed connected (no CSP block, no Error 153). `preservesPitch` is true; samples arrive at 20/s; cross-frame sample age is 0.3 ms (the frames' clocks agree). Measured rate: 1.0000 over 60 s at 1.000, and **1.0370 over 58 s at 1.037** (−0.002% both times). YouTube overrides: 0. The user reports pitch is fine at 0.9 and 1.1 and the ±3% wobble sounds clean. Tap intervals scatter about ±13 ms per tap. The "lyrics" the user saw in the player were YouTube's own captions (we built no lyrics yet). Taps are captured in both frames: "(page)" when the UG page or the floating window has focus, "(video)" after clicking inside the video. **Embed availability:** every official music video the user tried played in the floating window, so the separate-tab transport is deferred. | User's Rate lab screenshots, 2026-12-05 (Phase 1 build) |
 
 ## Adapter design decision
 

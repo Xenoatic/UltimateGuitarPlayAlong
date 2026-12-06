@@ -1,0 +1,116 @@
+// Floating YouTube player window (FR-V1, FR-V2, D1 transport A).
+
+import { parseYouTubeUrl } from '../../core/youtube-url';
+import { loadJson, saveJson } from '../../shared/storage';
+import { button, h } from './ui/dom';
+import { FloatingWindow } from './ui/floating-window';
+import type { ClientEvent, VideoClient } from './video-client';
+
+const CONNECT_TIMEOUT_MS = 10_000;
+
+export class VideoWindow {
+  readonly win: FloatingWindow;
+  private readonly input: HTMLInputElement;
+  private readonly player: HTMLDivElement;
+  private readonly status: HTMLDivElement;
+  private connectTimer: number | undefined;
+  private errorShown = false;
+
+  constructor(
+    container: HTMLElement,
+    private readonly client: VideoClient,
+  ) {
+    this.win = new FloatingWindow(container, {
+      id: 'video',
+      title: 'Play-Along · Video',
+      defaultGeom: () => ({ x: Math.max(window.innerWidth - 520, 0), y: 70, w: 500, h: 340 }),
+      minW: 280,
+      minH: 200,
+    });
+    this.input = h('input', { type: 'text', className: 'grow', placeholder: 'YouTube link or video id' });
+    this.input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') this.load();
+    });
+    this.player = h('div', { className: 'player' });
+    this.status = h('div', { className: 'status', textContent: 'Paste a YouTube link and press Load.' });
+    this.win.body.append(h('div', { className: 'row' }, this.input, button('Load', () => this.load())), this.player, this.status);
+
+    client.on((e) => this.onEvent(e));
+    // An iframe blocked by UG's Content-Security-Policy fails silently; this event tells us.
+    document.addEventListener('securitypolicyviolation', (e) => {
+      if (/youtube/i.test(e.blockedURI)) {
+        this.setStatus(`Blocked by UG's Content-Security-Policy (${e.effectiveDirective}). Needs a CSP workaround: tell Claude.`, 'err');
+      }
+    });
+  }
+
+  async init(): Promise<void> {
+    await this.win.restore();
+    const last = await loadJson<string>('ui:lastVideoUrl');
+    if (last) this.input.value = last;
+  }
+
+  private load(): void {
+    const ref = parseYouTubeUrl(this.input.value);
+    if (!ref) {
+      this.setStatus('That is not a YouTube link or video id.', 'err');
+      return;
+    }
+    void saveJson('ui:lastVideoUrl', this.input.value.trim());
+
+    const params = new URLSearchParams({ autoplay: '1', playsinline: '1', rel: '0' });
+    if (ref.startSec > 0) params.set('start', String(Math.floor(ref.startSec)));
+    const iframe = h('iframe', {
+      src: `https://www.youtube.com/embed/${ref.videoId}?${params}`,
+      allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
+      // YouTube requires a Referer (Error 153). Set the policy explicitly so a strict
+      // page-wide policy on UG can't suppress it.
+      referrerPolicy: 'strict-origin-when-cross-origin',
+      allowFullscreen: true,
+    });
+    this.player.replaceChildren(iframe);
+    this.client.setFrame(iframe);
+    this.setStatus(`Loading ${ref.videoId}…`);
+
+    window.clearTimeout(this.connectTimer);
+    this.connectTimer = window.setTimeout(() => {
+      if (!this.client.connected) {
+        this.setStatus(
+          "No contact with the YouTube frame after 10 s. If the player shows an error ('Video unavailable', 'Error 153'), " +
+            'this video cannot be embedded here. Otherwise reload the extension and this page.',
+          'warn',
+        );
+      }
+    }, CONNECT_TIMEOUT_MS);
+  }
+
+  private onEvent(e: ClientEvent): void {
+    switch (e.t) {
+      case 'detached':
+        this.errorShown = false;
+        break;
+      case 'connected':
+        window.clearTimeout(this.connectTimer);
+        if (!this.errorShown) this.setStatus('Connected to the YouTube player.', 'ok');
+        break;
+      case 'status':
+        // Keep an error (e.g. "Playback on other websites has been disabled") visible.
+        if (this.errorShown) break;
+        if (e.status === 'ad') this.setStatus('Ad playing: rate control paused until it ends.', 'warn');
+        else if (e.status === 'ready') this.setStatus('Connected to the YouTube player.', 'ok');
+        else if (e.status === 'ended') this.setStatus('Video ended.');
+        break;
+      case 'error':
+        this.errorShown = true;
+        this.setStatus(e.detail, 'err');
+        break;
+      default:
+        break;
+    }
+  }
+
+  private setStatus(text: string, kind: '' | 'ok' | 'warn' | 'err' = ''): void {
+    this.status.textContent = text;
+    this.status.className = kind ? `status ${kind}` : 'status';
+  }
+}
