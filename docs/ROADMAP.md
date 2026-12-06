@@ -10,7 +10,7 @@
 | 1 | Scaffold + floating YouTube player with fine rate control | **✅ Done** (2026-12-05) | — |
 | 2 | UG adapter (read): timeline, position, play state, speed | **✅ Done** (2026-12-06; repeats untested) | 0 |
 | 2b | Separate YouTube tab transport (+ native PiP window) | Deferred: only if a video won't embed | 1 |
-| 3 | Tap-sync recording, cleanup, editor, storage | Not started | 1, 2 |
+| 3 | Tap-sync recording, cleanup, editor, storage | **▶ Built (3a–3c): waiting for your test** | 1, 2 |
 | 4 | Tab-master playback, drift correction, audio profiles | Not started | 2, 3 |
 | 5a | Lyrics overlay with the UG tab's own lyrics, shown early (lead time) | Not started | 2 only, so it can come right after Phase 2 |
 | 5b | Fallback lyric sources: paste + tap, LRCLIB | Not started | 3 |
@@ -180,7 +180,47 @@ At the end of every phase, Claude gives you the exact build command, these steps
 
 **Goal.** Make a good sync map in a few minutes.
 
-**Build**
+**Steps** (built in this order, so each can be reviewed and tested):
+
+- **3a, cleanup and the map format** (built 2026-12-06): `core/tap-cleanup.ts` (PRODUCT §6.2) and `core/syncmap.ts` (schema `ugpa.syncmap/1`, slots, fingerprint, recompute). Synthetic results over 200 songs of 100 bars:
+
+  | Tap jitter | RMS error | 95% of bars within |
+  |---|---|---|
+  | ±20 ms | 5 ms | 11 ms |
+  | ±40 ms | 10 ms | 20 ms |
+  | ±60 ms | 15 ms | 29 ms |
+
+  At every jitter level there were no false missed or double taps, and every planted missed and double tap was repaired. The ±40 ms exit criterion below is read as "RMS under 15 ms": 7-tap averaging can't put *every* bar within 15 ms.
+- **3b, record and preview** (built 2026-12-06): the **Sync** window. Choose the first bar, the mode, the video speed and the tap latency, then record (Space, Esc or Stop ends it). Cleanup and saving are automatic. The window lists flagged bars with a **Go** button, has **Preview clicks** at the anchors over the video, and can **Re-run cleanup**.
+- **Video per tab** (built 2026-12-06): opening a tab loads its last video by itself, paused, and the Video window lists the tab's synced videos (one map each) to switch between them.
+- **3c, the editor** (built 2026-12-06): launcher button **Editor**.
+  - **Canvas:** bars as blocks on a video-time axis, numbered as UG numbers them. Anchor lines are coloured by state (green from taps, blue pinned, grey dashed inserted, orange flagged); section breaks are purple and unsynced bars greyed. Raw taps run below, and the video position is a red line.
+  - **Main row** (one loop: listen → select what's wrong → Fix → listen again): Play/Pause, back 5 s, play from the selection, ◀ / ▶ previous and next problem, **Fix selection** (rebuilds the selected bars from the good bars around them, pinned), **Use my taps** (puts the selected lines exactly on their taps, pinned), **Smoothing** strong ±3 bars / light ±1 / off (stored per map; missed and double taps are repaired in every setting), Undo/Redo, Preview clicks.
+  - **"More" row:** nudge ±10/±50 ms, Punch in (becomes ■ Stop while re-tapping), pin, section break, unsynced, Shift all, Fit, Follow video.
+  - **Mouse:** click selects a bar (picked when the button goes down; the view holds still meanwhile), shift-click a range, ctrl-click adds or removes a bar, double-click plays from a bar; wheel zooms; drag scrolls. While following, the view scrolls smoothly with the video.
+  - Esc is forwarded from the video frame, so it ends a recording even after clicking the video.
+  - Edits save at once. The Sync window and the editor share one map (`content/ug/sync-session.ts`); the edit operations are pure and tested (`core/syncmap-edit.ts`).
+
+**Your test checklist (3a–3c)**
+
+1. `npm run build`, ↻ the extension, then reload the UG tab. Scan bars (UG link) if the tab isn't scanned, and load the song's video in **Video**.
+2. Open **Sync**. Set **First tap on bar** to the bar where you'll start tapping: the first bar with a clear downbeat, as UG numbers it. Leave Downbeats, 100% and 0 ms.
+3. Click **● Record**, play the video and tap Space on every downbeat for a minute or two. On purpose, **skip one tap** and **double-tap once**. Then press Esc or Stop.
+4. Check the summary: anchors saved, "1 double tap dropped", and the flagged list shows the missed bar and the double tap.
+5. Turn on **Preview clicks** and use **Go** at a few bars: do the clicks land on the downbeats in the video, including at the bars you skipped and double-tapped?
+6. Reload the page and load the same video: the Sync window should say "Saved map".
+7. Optional: record again at 75% speed. Does it feel easier, and does the preview line up just as well at normal speed?
+8. Open **Editor**. Press **Problem ▶**: it selects the first flagged bar and plays from just before it. With **Preview clicks** on, if the click is off, press **Fix selection**.
+9. Select a messy stretch (click, then shift-click; ctrl-click to add another), **Fix selection**, and listen again. **Undo** if it got worse.
+10. Under **More**, select a bar and **Punch in**: the button turns into **■ Stop** and the info line counts bars. Tap a few bars, then Stop or Esc (Esc works even after clicking the video).
+11. Reload the page: your edits are still there.
+
+**Report back:**
+- whether the clicks line up in the preview, and roughly how far off the worst bars are;
+- whether the flags caught your skip and your double tap;
+- anything awkward about recording or editing.
+
+**Build** (original plan)
 
 - **Record mode:**
   - choose the first tap bar (performed bar list), downbeat or beat mode, and the recording speed;
@@ -211,6 +251,8 @@ At the end of every phase, Claude gives you the exact build command, these steps
 ## Phase 4: Tab-master playback with drift correction
 
 **Goal.** Press UG's Play button and the recording follows, tightly, at any UG speed.
+
+**Already done in Phase 3 (asked 2026-12-06):** opening a tab loads the video last used with it (paused), and the Video window's **Synced videos** list switches between the tab's synced videos, each with its own map. Practice is then: open the tab, press UG's Play (PRODUCT §4.2).
 
 **Build**
 

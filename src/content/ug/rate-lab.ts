@@ -178,7 +178,7 @@ export class RateLab {
         this.steady = [];
         break;
       case 'key':
-        this.recordTap(e.wallMs, 'video');
+        if (e.code === this.tapCapture.code) this.recordTap(e.wallMs, 'video');
         break;
       default:
         break;

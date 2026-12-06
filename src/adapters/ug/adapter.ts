@@ -368,7 +368,7 @@ export class UgPageAdapter implements UgAdapter {
       else layers.push({ name: 'Clock', state: 'ok', detail: `${perSec.toFixed(0)} readings/s, ${r.quality}${r.residualMs !== null ? `, ±${r.residualMs.toFixed(0)} ms` : ''}` });
       layers.push(
         this.score
-          ? { name: 'Score info', state: 'ok', detail: `${this.score.parts.length} parts, ${String(this.score.startTempoBpm ?? '?')} bpm, UG counts ${String(this.score.nmeasures ?? '?')} bars${this.score.haveAnacrusis ? ', starts with a pickup bar' : ''}` }
+          ? { name: 'Score info', state: 'ok', detail: `${this.score.parts.length} parts, ${String(this.score.startTempoBpm ?? '?')} bpm, ${this.score.nmeasures !== null ? `UG counts ${this.score.nmeasures} bars` : 'no bar count'}${this.score.haveAnacrusis ? ', starts with a pickup bar' : ''}` }
           : { name: 'Score info', state: 'warn', detail: 'not received (the player loaded before we hooked it): bars still work; reload to get it' },
       );
     }

@@ -56,8 +56,9 @@ function startBridge(parentOrigin: string): void {
   // --- Tap keys: while a tap key is configured, YouTube never sees it (Space would
   // toggle play); the press is forwarded with its own timestamp (FR-V6).
   // Registered at document_start, so this runs before YouTube's own key handlers.
+  // Escape is forwarded too while tapping, so it can end a recording from the video.
   const onKey = (e: KeyboardEvent): void => {
-    if (tapKeyCode === null || e.code !== tapKeyCode) return;
+    if (tapKeyCode === null || (e.code !== tapKeyCode && e.code !== 'Escape')) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (e.type === 'keydown' && !e.repeat) send({ t: 'key', code: e.code, wallMs: eventWallMs(e) });

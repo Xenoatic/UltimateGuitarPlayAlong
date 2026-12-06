@@ -2,6 +2,8 @@
 export const CSS = `
 :host { all: initial; }
 * { box-sizing: border-box; }
+/* The hidden attribute must win over display rules like .row { display: flex }. */
+[hidden] { display: none !important; }
 .root {
   position: fixed; inset: 0; pointer-events: none; z-index: 2147483000;
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #e8e8e8;
@@ -20,6 +22,13 @@ input[type=text], input[type=number] {
   border-radius: 4px; padding: 3px 6px;
 }
 input[type=range] { flex: 1; min-width: 140px; }
+select {
+  font: inherit; color: inherit; background: #111214; border: 1px solid #4a4b52;
+  border-radius: 4px; padding: 2px 4px;
+}
+.flags .row { padding: 2px 8px; font-size: 12px; }
+.editor-canvas { display: block; flex: 1; min-height: 110px; width: 100%; cursor: pointer; touch-action: none; }
+button:disabled { opacity: .45; cursor: default; }
 
 .launcher {
   position: fixed; right: 0; top: 38%; display: flex; flex-direction: column; gap: 4px;
