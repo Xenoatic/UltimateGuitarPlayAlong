@@ -79,6 +79,22 @@ async function mountUi(): Promise<void> {
   videoWindow.setSummary(hud.summary);
   videoWindow.addDetails(
     h('div', { className: 'row' },
+      ...(mapFolder.supported
+        ? [button('Scan maps folder', () => void (async () => {
+            try {
+              const { folder, files } = await mapFolder.readAll();
+              if (!files.length) {
+                mapsNote.textContent = `No .json files in ${folder}/.`;
+                return;
+              }
+              mapsNote.textContent = `${folder}/: ${describeImport(await importMapFiles(files, store))}`;
+              await session.load(true);
+              await videoWindow.refreshSynced();
+            } catch (err) {
+              mapsNote.textContent = err instanceof DOMException && err.name === 'AbortError' ? 'No folder picked.' : `Couldn't scan: ${err instanceof Error ? err.message : String(err)}`;
+            }
+          })(), "Read every map file in your maps folder (and its subfolders) and add the new or changed ones. You pick the folder the first time (the same one Save to maps/ uses).")]
+        : []),
       button('Import maps…', () => importFiles.click(), 'Add sync maps someone shared: pick one or many .json files (map files, or an Export all file). No rebuild needed.'),
       ...(mapFolder.supported
         ? [

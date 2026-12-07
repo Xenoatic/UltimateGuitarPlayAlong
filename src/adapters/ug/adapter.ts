@@ -130,6 +130,7 @@ export class UgPageAdapter implements UgAdapter {
       case 'engine':
         if (e.info.state !== this.engine.state || e.info.reason !== this.engine.reason) this.note('engine', `${e.info.state} ${e.info.reason}`.trim());
         this.engine = e.info;
+        if (e.info.state === 'found') this.applySpeedFactor();
         this.emit('status');
         break;
       case 'tab':
@@ -340,8 +341,12 @@ export class UgPageAdapter implements UgAdapter {
 
   /** Sets the engine to UG's own speed × the song factor (UG's display keeps showing its own, Q17). */
   private applySpeedFactor(): void {
-    if (this.uiSpeed === null) return;
-    const target = Math.round(this.uiSpeed * this.speedFactor * 1000) / 1000;
+    if (this.engine.state !== 'found') return; // re-applied when the engine is found
+    // Until UG's own control has set a speed, UG plays at the speed the clock knows (100% at load).
+    const ui = this.uiSpeed ?? this.clock.speed;
+    if (this.uiSpeed === null && this.speedFactor === 1) return;
+    this.uiSpeed = ui;
+    const target = Math.round(ui * this.speedFactor * 1000) / 1000;
     if (Math.abs(target - this.clock.speed) < 0.0005) return;
     void this.control('speed', target);
   }

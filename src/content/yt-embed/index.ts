@@ -149,8 +149,10 @@ function startBridge(parentOrigin: string): void {
           window.setTimeout(() => {
             const now = ensureVideo();
             if (now && (now.currentSrc || now.readyState > HTMLMediaElement.HAVE_NOTHING)) return;
+            // Only while YouTube still shows its start screen: once it is loading, a click would pause it.
+            if (!playerEl()?.classList.contains('unstarted-mode')) return;
             const button = document.querySelector<HTMLElement>('.ytp-large-play-button');
-            if (button) button.click();
+            if (button?.checkVisibility()) button.click();
             else send({ t: 'error', detail: "The video didn't start: click it once to load it." });
           }, 1000);
         } else {
@@ -193,6 +195,10 @@ function startBridge(parentOrigin: string): void {
       lastError = errorText;
       if (errorText) send({ t: 'error', detail: `YouTube: ${errorText}` });
     }
+
+    // YouTube can reset the rate without a ratechange event (loading a new source resets it to
+    // the default): put ours back whenever it differs.
+    if (video && !isAd() && Math.abs(video.playbackRate - desiredRate) > 1e-9) onRateChange();
 
     const status = !video ? 'no-video' : isAd() ? 'ad' : 'ready';
     if (status !== lastStatus) {

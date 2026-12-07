@@ -14,9 +14,11 @@ the extension. A bad file fails the build and names the file.
   file), Export, replace the old file here, commit, build, ↻.
 - **Remove a map:** delete its file, commit, build, ↻.
 
-**Without a build** (for anyone you share the extension with): in the Video window, open
-**Details ▸** and press **Import maps…**, then pick any number of map files from this folder (or an
-**Export all** file). They are saved in that browser. When a later build ships the same map here,
+**Without a build** (for anyone you share the extension with): put the map files in this folder,
+then in the Video window open **Details ▸** and press **Scan maps folder**. The first time, pick
+this folder; after that one click reads every map file in it (subfolders too) and adds the new or
+changed ones. **Import maps…** does the same for files you pick by hand (or an **Export all**
+file). They are saved in that browser. When a later build ships the same map here,
 the bundled file takes over.
 
 File names are `artist-song-<UG tab id>-<video id>.json`. The name is only for people: the

@@ -10,11 +10,12 @@ import { parseSyncMap, serializeSyncMap, syncMapFileName, type SyncMap } from '.
 import type { MapStore } from './map-store';
 
 type Permission = 'granted' | 'denied' | 'prompt';
+type Mode = 'read' | 'readwrite';
 interface PermissionHandle {
-  queryPermission(o: { mode: 'readwrite' }): Promise<Permission>;
-  requestPermission(o: { mode: 'readwrite' }): Promise<Permission>;
+  queryPermission(o: { mode: Mode }): Promise<Permission>;
+  requestPermission(o: { mode: Mode }): Promise<Permission>;
 }
-type Picker = (o: { id?: string; mode?: 'readwrite' }) => Promise<FileSystemDirectoryHandle>;
+type Picker = (o: { id?: string; mode?: Mode }) => Promise<FileSystemDirectoryHandle>;
 
 const DB = 'ugpa-map-folder';
 const STORE = 'handles';
@@ -84,22 +85,36 @@ export class MapFolder {
   }
 
   /** Asks for the folder (call from a click). */
-  async choose(): Promise<FileSystemDirectoryHandle> {
+  async choose(mode: Mode = 'readwrite'): Promise<FileSystemDirectoryHandle> {
     const pick = (window as unknown as { showDirectoryPicker: Picker }).showDirectoryPicker;
-    const h = await pick({ id: 'ugpa-maps', mode: 'readwrite' });
+    const h = await pick({ id: 'ugpa-maps', mode });
     this.handle = h;
     await idb('readwrite', (s) => s.put(h, KEY));
     return h;
   }
 
   /** The folder with write permission, asking for the folder or the permission if needed (call from a click). */
-  private async ready(): Promise<FileSystemDirectoryHandle> {
-    const h = (await this.stored()) ?? (await this.choose());
+  private async ready(mode: Mode = 'readwrite'): Promise<FileSystemDirectoryHandle> {
+    const h = (await this.stored()) ?? (await this.choose(mode));
     const p = h as unknown as PermissionHandle;
-    if ((await p.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await p.requestPermission({ mode: 'readwrite' })) !== 'granted') {
-      throw new Error(`No permission to write to the folder "${h.name}".`);
+    if ((await p.queryPermission({ mode })) !== 'granted' && (await p.requestPermission({ mode })) !== 'granted') {
+      throw new Error(`No permission to ${mode === 'read' ? 'read' : 'write to'} the folder "${h.name}".`);
     }
     return h;
+  }
+
+  /** Every .json file in the folder and its subfolders (asks for the folder the first time; read only). */
+  async readAll(): Promise<{ folder: string; files: File[] }> {
+    const dir = await this.ready('read');
+    const files: File[] = [];
+    const walk = async (d: FileSystemDirectoryHandle, depth: number): Promise<void> => {
+      for await (const [name, entry] of d as unknown as AsyncIterable<[string, FileSystemHandle]>) {
+        if (entry.kind === 'directory' && depth < 4) await walk(entry as FileSystemDirectoryHandle, depth + 1);
+        else if (entry.kind === 'file' && name.toLowerCase().endsWith('.json')) files.push(await (entry as FileSystemFileHandle).getFile());
+      }
+    };
+    await walk(dir, 0);
+    return { folder: dir.name, files };
   }
 
   /**
