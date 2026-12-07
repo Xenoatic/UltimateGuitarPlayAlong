@@ -4,3 +4,6 @@ dist/
 investigation/captures/
 *.har
 ugpa-probe-*.json
+
+# Song audio for downbeat analysis: copyrighted, never commit
+investigation/audio/

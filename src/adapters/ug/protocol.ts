@@ -65,6 +65,8 @@ export type BridgeEvent =
   | { t: 'hello'; v: number }
   | { t: 'engine'; info: EngineInfo }
   | { t: 'tab'; meta: TabMeta }
+  /** The `lyrics` markup from UG's tab data (/v1/tab/pro/meta, Q3), or null if it has none. */
+  | { t: 'lyrics'; tabId: string | null; markup: string | null }
   | { t: 'score'; wallMs: number; score: ScoreInfo }
   /** An engine position reading: from our clock poll, or a per-note position event. */
   | { t: 'sample'; wallMs: number; sec: number; src: 'poll' | 'note' }
@@ -72,7 +74,8 @@ export type BridgeEvent =
   | { t: 'status'; wallMs: number; status: number }
   /** The play head was moved (bar click, loop jump, or a seek through the api). */
   | { t: 'jump'; wallMs: number; sec: number; cause: 'playhead' | 'seek' }
-  | { t: 'speed'; wallMs: number; speed: number }
+  /** The engine's speed changed: by UG's own control, or by our api call (own: true, the song speed F2). */
+  | { t: 'speed'; wallMs: number; speed: number; own: boolean }
   | { t: 'loop'; wallMs: number; enabled: boolean }
   | { t: 'volume'; volume: number; muted: boolean }
   | { t: 'scan'; kind: ScanKind; state: 'running' | 'done' | 'failed'; steps: number; detail: string; points?: ScanPoint[] }

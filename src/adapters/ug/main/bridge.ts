@@ -10,6 +10,8 @@
 // - Bar scan: rewind, read the clock (the song start: rewind fires no position event), then step
 //   bar by bar; afterwards the position is restored. The step skips bars with no notes.
 // - Control tests: play, pause, seek, speed, volume through the api, for Phase 2's report.
+// - Lyrics: UG fetches the tab data (/v1/tab/pro/meta?id=…, Q1/Q3) with fetch(); a copy of the
+//   response's `lyrics` markup is passed on. The response itself goes to UG untouched.
 
 import { BRIDGE_VERSION, isBridgeConnect, type BridgeCommand, type BridgeEvent, type ControlAction, type EngineInfo, type ScanKind, type ScanPoint, type ScoreInfo, type TabMeta } from '../protocol';
 import { locateXtz, type XtzApi, type XtzModule } from './xtz-locate';
@@ -43,6 +45,7 @@ const REQUIRED_CALLBACKS = [
   'onLoopEnabledChanged', 'onScoreLoaded', 'onGeneralAudioStateChanged',
 ];
 const HOOKED = Symbol('ugpaHooked');
+const TAB_META_RE = /\/v1\/tab\/pro\/meta\?(?:.*&)?id=(\d+)/;
 
 export class UgBridge {
   private port: MessagePort | null = null;
@@ -52,6 +55,9 @@ export class UgBridge {
   private canvasSinceMs: number | null = null;
   private status: number | null = null;
   private speed: number | null = null;
+  /** The speed UG's own control last set (ours may differ: the song speed, F2). */
+  private uiSpeed: number | null = null;
+  private ownSpeedCall = false;
   private loop: boolean | null = null;
   private score: ScoreInfo | null = null;
   private lastSec: number | null = null;
@@ -61,8 +67,10 @@ export class UgBridge {
   private lastPosition: unknown[] = [];
   private pollTick = 0;
   private readonly startedMs = performance.now();
+  private lyrics: Extract<BridgeEvent, { t: 'lyrics' }> | null = null;
 
   start(): void {
+    this.hookFetch();
     window.addEventListener('message', (e) => {
       if (e.source !== window || !isBridgeConnect(e.data) || !e.ports[0]) return;
       this.port?.close();
@@ -86,13 +94,43 @@ export class UgBridge {
 
   private resend(): void {
     this.send({ t: 'engine', info: this.engine });
+    if (this.lyrics) this.send(this.lyrics);
     if (!this.api) return;
     this.send({ t: 'tab', meta: readTabMeta() });
     if (this.score) this.send({ t: 'score', wallMs: wallMs(), score: this.score });
-    if (this.speed !== null) this.send({ t: 'speed', wallMs: wallMs(), speed: this.speed });
+    if (this.uiSpeed !== null) this.send({ t: 'speed', wallMs: wallMs(), speed: this.uiSpeed, own: false });
+    if (this.speed !== null && this.speed !== this.uiSpeed) this.send({ t: 'speed', wallMs: wallMs(), speed: this.speed, own: true });
     if (this.loop !== null) this.send({ t: 'loop', wallMs: wallMs(), enabled: this.loop });
     if (this.status !== null) this.send({ t: 'status', wallMs: wallMs(), status: this.status });
     this.requestSecond();
+  }
+
+  /** Copies the lyrics out of UG's tab-data response (runs at document_start, before UG's fetch). */
+  private hookFetch(): void {
+    const original = window.fetch;
+    if (typeof original !== 'function') return;
+    const bridge = this;
+    window.fetch = function ugpaFetch(this: unknown, ...args: Parameters<typeof fetch>): Promise<Response> {
+      const result = original.apply(this, args);
+      try {
+        const input = args[0];
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input instanceof Request ? input.url : '';
+        const m = TAB_META_RE.exec(url);
+        if (m) {
+          result
+            .then((res) => (res.ok ? res.clone().json() : null))
+            .then((body: unknown) => {
+              const markup = (body as { lyrics?: unknown } | null)?.lyrics;
+              bridge.lyrics = { t: 'lyrics', tabId: m[1]!, markup: typeof markup === 'string' && markup.trim() ? markup : null };
+              bridge.send(bridge.lyrics);
+            })
+            .catch(() => undefined);
+        }
+      } catch {
+        /* never get in UG's way */
+      }
+      return result;
+    } as typeof fetch;
   }
 
   private setEngine(state: EngineInfo['state'], reason: string): void {
@@ -165,7 +203,8 @@ export class UgBridge {
     const first = Array.isArray(args) ? num(args[0]) : null;
     if (name === 'SetPlaybackSpeed' && first !== null) {
       this.speed = first;
-      this.send({ t: 'speed', wallMs: wallMs(), speed: first });
+      if (!this.ownSpeedCall) this.uiSpeed = first;
+      this.send({ t: 'speed', wallMs: wallMs(), speed: first, own: this.ownSpeedCall });
     } else if (name === 'SetPlayPositionByTime' && first !== null && !this.scanning) {
       this.send({ t: 'jump', wallMs: wallMs(), sec: first, cause: 'seek' });
     }
@@ -266,7 +305,12 @@ export class UgBridge {
     const args = action === 'play' ? [false] : action === 'pause' ? [] : [value];
     if (action !== 'play' && action !== 'pause' && num(value) === null) return reply(false, 'No value given.');
     try {
-      (fn as Fn).apply(api, args);
+      this.ownSpeedCall = action === 'speed';
+      try {
+        (fn as Fn).apply(api, args);
+      } finally {
+        this.ownSpeedCall = false;
+      }
       reply(true, `api.${method}(${args.map(String).join(', ')}) called.`);
     } catch (err) {
       reply(false, `api.${method} threw: ${String(err)}`);

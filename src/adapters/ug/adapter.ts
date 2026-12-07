@@ -6,7 +6,8 @@ import { TabClock } from '../../core/tab-clock';
 import { buildTimeline, locate, type Timeline } from '../../core/timeline';
 import { wallNowMs } from '../../shared/clock';
 import { loadJson, saveJson } from '../../shared/storage';
-import type { AdapterChange, AdapterLayer, ControlAction, ControlResult, ScanKind, ScanState, TabInfo, TabPosition, UgAdapter } from '../adapter';
+import type { AdapterChange, AdapterLayer, ControlAction, ControlResult, ScanKind, ScanState, TabInfo, TabLyrics, TabPosition, UgAdapter } from '../adapter';
+import { parseUgLyrics } from './lyrics-markup';
 import { BRIDGE_VERSION, type BridgeCommand, type BridgeConnect, type BridgeEvent, type EngineInfo, type ScanPoint, type ScoreInfo, type TabMeta } from './protocol';
 import { parseUgTabId } from './tab-url';
 
@@ -50,10 +51,14 @@ export class UgPageAdapter implements UgAdapter {
   private engine: EngineInfo = { state: 'waiting', reason: 'connecting to the page script', version: null, missing: [] };
   private meta: TabMeta | null = null;
   private score: ScoreInfo | null = null;
+  private tabLyrics: TabLyrics = { state: 'waiting', lines: [] };
   private clock = new TabClock();
   private playStatus: number | null = null;
   private loop: boolean | null = null;
   private lastVolume: number | null = null;
+  /** UG's own speed setting, and the song speed factor applied on top of it (F2). */
+  private uiSpeed: number | null = null;
+  private speedFactor = 1;
   private lastJump: { wallMs: number; sec: number; cause: string } | null = null;
   private sampleTimes: number[] = [];
   private barScan: ScanPoint[] | null = null;
@@ -131,6 +136,14 @@ export class UgPageAdapter implements UgAdapter {
         this.meta = e.meta;
         this.emit('tab');
         break;
+      case 'lyrics': {
+        if (e.tabId !== null && this.currentTabId !== null && e.tabId !== this.currentTabId) break; // another tab's (navigation)
+        const lines = e.markup ? parseUgLyrics(e.markup) : [];
+        this.tabLyrics = { state: lines.length ? 'ok' : 'none', lines };
+        this.note('lyrics', lines.length ? `${lines.length} lines` : 'none in the tab data');
+        this.emit('lyrics');
+        break;
+      }
       case 'score':
         this.score = e.score;
         if (this.timelineSource === 'cache' && this.cachedDurationRaw !== null && e.score.durationRaw !== null && e.score.durationRaw !== this.cachedDurationRaw) {
@@ -166,7 +179,11 @@ export class UgPageAdapter implements UgAdapter {
         break;
       case 'speed':
         this.clock.setSpeed(e.speed, e.wallMs);
-        this.note('speed', String(e.speed));
+        this.note('speed', `${e.speed}${e.own ? ' (song speed)' : ''}`);
+        if (!e.own) {
+          this.uiSpeed = e.speed;
+          this.applySpeedFactor();
+        }
         this.emit('status');
         break;
       case 'loop':
@@ -254,6 +271,7 @@ export class UgPageAdapter implements UgAdapter {
     this.timelineSource = null;
     this.score = null;
     this.meta = null;
+    this.tabLyrics = { state: 'waiting', lines: [] };
     this.lastJump = null;
     this.scanning = null;
     this.send({ t: 'resend' });
@@ -272,6 +290,10 @@ export class UgPageAdapter implements UgAdapter {
 
   timeline(): Timeline | null {
     return this.built;
+  }
+
+  lyrics(): TabLyrics {
+    return this.tabLyrics;
   }
 
   position(wallMs = wallNowMs()): TabPosition | null {
@@ -304,6 +326,24 @@ export class UgPageAdapter implements UgAdapter {
     this.scanning = { kind, state: 'running', steps: 0, detail: '' };
     this.emit('scan');
     this.send({ t: 'scan', kind });
+  }
+
+  setSpeedFactor(factor: number): void {
+    if (!(factor > 0) || factor === this.speedFactor) return;
+    this.speedFactor = factor;
+    this.applySpeedFactor();
+  }
+
+  speedInfo(): { ui: number | null; factor: number } {
+    return { ui: this.uiSpeed, factor: this.speedFactor };
+  }
+
+  /** Sets the engine to UG's own speed × the song factor (UG's display keeps showing its own, Q17). */
+  private applySpeedFactor(): void {
+    if (this.uiSpeed === null) return;
+    const target = Math.round(this.uiSpeed * this.speedFactor * 1000) / 1000;
+    if (Math.abs(target - this.clock.speed) < 0.0005) return;
+    void this.control('speed', target);
   }
 
   scanState(): ScanState | null {
@@ -389,6 +429,14 @@ export class UgPageAdapter implements UgAdapter {
         detail: `${t.bars.length} bars from ${this.timelineSource ?? '?'}${countCheck}; ${beats}${t.problems.length ? `; ${t.problems.length} note(s)` : ''}`,
       });
     }
+    const ly = this.tabLyrics;
+    layers.push(
+      ly.state === 'ok'
+        ? { name: 'Lyrics', state: 'ok', detail: `${ly.lines.length} lines from the tab` }
+        : ly.state === 'none'
+          ? { name: 'Lyrics', state: 'ok', detail: 'this tab has none' }
+          : { name: 'Lyrics', state: 'waiting', detail: "not seen yet (UG loads them with the tab; reload the page if this stays)" },
+    );
     return layers;
   }
 

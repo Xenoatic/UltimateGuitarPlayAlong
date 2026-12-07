@@ -1,6 +1,7 @@
 // The interface the rest of the extension uses to follow a tab player (PRODUCT.md §7.3).
 // Only src/adapters/ug/ knows how UG works; everything else talks to this.
 
+import type { LyricLine } from '../core/lyrics';
 import type { TabClockQuality } from '../core/tab-clock';
 import type { Timeline, TimelinePlace } from '../core/timeline';
 
@@ -59,7 +60,14 @@ export interface ControlResult {
   detail: string;
 }
 
-export type AdapterChange = 'status' | 'tab' | 'timeline' | 'jump' | 'scan' | 'control';
+export type AdapterChange = 'status' | 'tab' | 'timeline' | 'jump' | 'scan' | 'control' | 'lyrics';
+
+/** The tab's own lyrics, timed in tab time (FR-L2 source 1). */
+export interface TabLyrics {
+  /** waiting: not seen yet; none: the tab has no lyrics; ok: lines below. */
+  state: 'waiting' | 'none' | 'ok';
+  lines: LyricLine[];
+}
 
 export interface UgAdapter {
   /** From the page URL, available at once. */
@@ -67,10 +75,18 @@ export interface UgAdapter {
   layers(): AdapterLayer[];
   tabInfo(): TabInfo;
   timeline(): Timeline | null;
+  lyrics(): TabLyrics;
   position(wallMs?: number): TabPosition | null;
   /** The player's volume as last reported (for restoring after a mute). */
   volume(): number | null;
   scan(kind: ScanKind): void;
+  /**
+   * Song speed (F2): the player runs at UG's own speed setting × this factor (1 = as UG shows).
+   * Re-applied whenever UG's speed control is used.
+   */
+  setSpeedFactor(factor: number): void;
+  /** UG's own speed setting (null until seen) and the factor on top of it. */
+  speedInfo(): { ui: number | null; factor: number };
   scanState(): ScanState | null;
   control(action: ControlAction, value?: number): Promise<ControlResult>;
   onChange(listener: (change: AdapterChange) => void): () => void;

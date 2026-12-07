@@ -37,7 +37,8 @@ export const DEFAULT_CLEANUP: CleanupParams = {
 };
 
 export type AnchorSrc = 'fit' | 'manual' | 'interpolated' | 'inserted';
-export type AnchorFlag = 'missed' | 'double' | 'check' | 'residual' | null;
+/** 'order': the anchor goes backwards in video time against its neighbours (playback skips it). */
+export type AnchorFlag = 'missed' | 'double' | 'check' | 'residual' | 'order' | null;
 
 export interface CleanAnchor {
   /** Index into the slot list. */

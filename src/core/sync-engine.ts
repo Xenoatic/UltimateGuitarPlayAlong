@@ -10,7 +10,7 @@
 // - The tab starting to play starts the video; the tab pausing pauses it. Each is done once per
 //   tab change, so pausing the video yourself isn't fought.
 
-import { slotsFor, type SyncMapV1 } from './syncmap';
+import { increasingSubset, slotsFor, type SyncMap } from './syncmap';
 import type { Timeline } from './timeline';
 
 // --- The sync curve
@@ -58,7 +58,7 @@ export class SyncCurve {
   }
 
   /** Null when the map has fewer than two usable anchors. */
-  static fromMap(map: Pick<SyncMapV1, 'anchors' | 'tapMode' | 'unsyncedBars'>, timeline: Timeline): SyncCurve | null {
+  static fromMap(map: Pick<SyncMap, 'anchors' | 'tapMode' | 'unsyncedBars'>, timeline: Timeline): SyncCurve | null {
     const tOf = new Map(slotsFor(timeline, map.tapMode).map((s) => [`${s.bar}:${s.beat}`, s.tSec]));
     const unsynced = new Set(map.unsyncedBars);
     const points: CurvePoint[] = [];
@@ -68,7 +68,11 @@ export class SyncCurve {
       points.push({ tSec, vSec: a.vSec });
     }
     points.sort((a, b) => a.tSec - b.tSec);
-    const dedup = points.filter((p, i) => i === 0 || p.tSec > points[i - 1]!.tSec);
+    const unique = points.filter((p, i) => i === 0 || p.tSec > points[i - 1]!.tSec);
+    // The video must never be steered backwards: drop anchors that break the order (the editor
+    // flags them), keeping the longest run that moves forward in both tab and video time.
+    const forward = increasingSubset(unique.map((p) => p.vSec));
+    const dedup = unique.filter((_, i) => forward[i]);
     if (dedup.length < 2) return null;
     const spans = timeline.bars.filter((b) => unsynced.has(b.index)).map((b) => [b.startSec, b.startSec + b.durSec] as const);
     return new SyncCurve(dedup, spans);
@@ -76,6 +80,24 @@ export class SyncCurve {
 
   static fromPoints(points: CurvePoint[]): SyncCurve {
     return new SyncCurve([...points].sort((a, b) => a.tSec - b.tSec), []);
+  }
+
+  /** The other way: the tab time for a video time (the curve only moves forward, so this is unique). */
+  tAt(vSec: number): number {
+    const p = this.points;
+    if (vSec <= p[0]!.vSec) return p[0]!.tSec + (vSec - p[0]!.vSec) / this.kBefore;
+    const last = p[p.length - 1]!;
+    if (vSec >= last.vSec) return last.tSec + (vSec - last.vSec) / this.kAfter;
+    let lo = 0;
+    let hi = p.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (p[mid]!.vSec <= vSec) lo = mid;
+      else hi = mid - 1;
+    }
+    const a = p[lo]!;
+    const b = p[lo + 1]!;
+    return a.tSec + (vSec - a.vSec) / clampK((b.vSec - a.vSec) / (b.tSec - a.tSec));
   }
 
   at(tSec: number): CurveReading {

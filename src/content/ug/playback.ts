@@ -4,7 +4,7 @@
 
 import type { UgAdapter } from '../../adapters/adapter';
 import { feedForwardRate, SyncCurve, SyncEngine, type EngineCommand, type EngineState, type EngineStatus, type OutOfRange } from '../../core/sync-engine';
-import { fingerprintMatches, type SyncMapV1 } from '../../core/syncmap';
+import { fingerprintMatches, songSpeedFactor, type SyncMap } from '../../core/syncmap';
 import type { Timeline } from '../../core/timeline';
 import { wallNowMs } from '../../shared/clock';
 import { loadJson, saveJson } from '../../shared/storage';
@@ -19,6 +19,8 @@ export interface PlaybackSettings {
   /** Mute UG's own audio while UG plays with the video. */
   muteUg: boolean;
   outOfRange: OutOfRange;
+  /** With no usable sync map (or no bar scan), play the video from the tab's time anyway (F10). */
+  freeRun: boolean;
 }
 
 const SETTINGS_KEY = 'settings:playback';
@@ -54,6 +56,8 @@ export interface PlaybackView {
   bar: number | null;
   /** Warnings worth showing (tab changed, mute failed, …). */
   notes: string[];
+  /** Playing with no usable sync map: why (shown as a small warning), else null. */
+  free: string | null;
   /** 95th percentile of |error| over the last 30 s of following, in ms. */
   p95Ms: number | null;
 }
@@ -61,15 +65,22 @@ export interface PlaybackView {
 const round = (x: number, d: number): number => Math.round(x * 10 ** d) / 10 ** d;
 
 export class Playback {
-  settings: PlaybackSettings = { follow: true, muteUg: true, outOfRange: 'extrapolate' };
+  settings: PlaybackSettings = { follow: true, muteUg: true, outOfRange: 'extrapolate', freeRun: true };
   private engine: SyncEngine | null = null;
-  private curveMap: SyncMapV1 | null = null;
+  private curveMap: SyncMap | null = null;
   private curveTimeline: Timeline | null = null;
   private curveProblem: string | null = null;
-  private view: PlaybackView = { idle: 'Starting…', status: null, bar: null, notes: [], p95Ms: null };
+  private curve: SyncCurve | null = null;
+  /** The curve changed and the engine doesn't have it yet. */
+  private curveDirty = false;
+  private free: string | null = null;
+  private freeStartSec = 0;
+  private view: PlaybackView = { idle: 'Starting…', status: null, bar: null, notes: [], free: null, p95Ms: null };
   private trace: TraceEntry[] = [];
   private events: { w: number; text: string }[] = [];
   private lastState: EngineState | null = null;
+  /** Whether the video was paused at the last tick (to see you start it). */
+  private prevVideoPaused: boolean | null = null;
   /** UG's volume before we muted it, while muted. */
   private mutedFrom: number | null = null;
   private muteBusy = false;
@@ -125,8 +136,9 @@ export class Playback {
 
   private setIdle(reason: string): void {
     if (this.view.idle !== reason) this.log(`idle: ${reason}`);
-    this.view = { idle: reason, status: null, bar: null, notes: this.notes(), p95Ms: null };
+    this.view = { idle: reason, status: null, bar: null, notes: this.notes(), free: null, p95Ms: null };
     this.lastState = null;
+    this.prevVideoPaused = null;
     // Start fresh when following resumes (the engine then acts as if UG had just changed).
     this.engine?.reset();
     if (this.mutedFrom !== null) void this.unmute();
@@ -139,43 +151,70 @@ export class Playback {
     return out;
   }
 
-  /** Rebuilds the sync curve when the map or the timeline changed. */
-  private curveFor(map: SyncMapV1, timeline: Timeline): SyncCurve | null | undefined {
-    if (map === this.curveMap && timeline === this.curveTimeline) return undefined; // unchanged
+  /**
+   * Rebuilds the sync curve when the map or the timeline changed (returns true then). Without a
+   * usable map, or without the bar scan, the curve is "free run": video time = tab time + the
+   * song's start offset (F10). Also sets the song speed (F2) on UG.
+   */
+  private updateCurve(map: SyncMap | null, timeline: Timeline | null): boolean {
+    const startSec = map?.song.startSec ?? 0;
+    if (map === this.curveMap && timeline === this.curveTimeline && startSec === this.freeStartSec) return false;
     this.curveMap = map;
     this.curveTimeline = timeline;
-    const curve = SyncCurve.fromMap(map, timeline);
-    this.curveProblem = fingerprintMatches(map, timeline) ? null : "UG's tab has changed since this sync was recorded: bars may be off. Re-record if it sounds wrong.";
-    this.log(`curve: ${curve ? `${curve.points.length} points` : 'unusable'}${this.curveProblem ? ' (fingerprint differs)' : ''}`);
-    return curve;
+    this.freeStartSec = startSec;
+    this.curveDirty = true;
+    this.adapter.setSpeedFactor(songSpeedFactor(map, timeline));
+    const synced = map && timeline ? SyncCurve.fromMap(map, timeline) : null;
+    this.curveProblem = map && timeline && synced && !fingerprintMatches(map, timeline) ? "UG's tab has changed since this sync was recorded: bars may be off. Re-record if it sounds wrong." : null;
+    if (synced) {
+      this.curve = synced;
+      this.free = null;
+    } else {
+      const far = 1e5;
+      this.curve = SyncCurve.fromPoints([{ tSec: 0, vSec: startSec }, { tSec: far, vSec: far + startSec }]);
+      this.free =
+        map && map.anchors.length > 1 && !timeline
+          ? 'Bars not scanned (Sync → Scan bars), so the sync map can’t be used: the video plays free and may not match the tab.'
+          : map && map.anchors.length > 1
+            ? 'The sync map has fewer than two usable bars: the video plays free and may not match the tab.'
+            : 'No sync map for this video: it plays free from the tab’s time and may not match the tab.';
+    }
+    this.log(`curve: ${synced ? `${synced.points.length} points` : `free run from ${startSec} s`}${this.curveProblem ? ' (fingerprint differs)' : ''}`);
+    return true;
   }
 
   private tick(): void {
     const now = wallNowMs();
     const busy = this.busy();
+    const map = this.session.ids ? this.session.map : null;
+    const timeline = this.adapter.timeline();
+    this.updateCurve(map, timeline);
     if (!this.settings.follow) return this.setIdle('Following is off.');
     if (busy) return this.setIdle(busy);
-    const map = this.session.map;
-    if (!map) return this.setIdle(this.session.ids ? 'No sync for this video yet: record one in the Sync window.' : 'No video loaded.');
-    const timeline = this.adapter.timeline();
-    if (!timeline) return this.setIdle("No bar timeline yet: open UG link and scan the bars.");
-    const curve = this.curveFor(map, timeline);
-    if (curve === null) {
-      this.engine = null;
-      return this.setIdle('The sync has fewer than two usable bars.');
+    if (!this.session.ids) return this.setIdle('No video loaded.');
+    if (this.free && !this.settings.freeRun) return this.setIdle(`${this.free.replace(/:.*$/, '')}. (Playing without a sync is off in the Audio window.)`);
+    if (this.curveDirty || !this.engine) {
+      if (this.engine) this.engine.setCurve(this.curve!);
+      else this.engine = new SyncEngine(this.curve!);
+      this.curveDirty = false;
     }
-    if (curve) {
-      if (this.engine) this.engine.setCurve(curve);
-      else this.engine = new SyncEngine(curve);
-    }
-    if (!this.engine) return this.setIdle('The sync has fewer than two usable bars.');
     const pos = this.adapter.position(now);
     if (!pos) return this.setIdle("UG's clock isn't running yet.");
     const v = this.video.now(now);
     const info = this.video.info();
     if (!v || !info) return this.setIdle("The video isn't connected yet.");
 
-    this.engine.setParams({ avOffsetMs: this.profiles.active.avOffsetMs + map.offsets.avOffsetMs, outOfRange: this.settings.outOfRange });
+    // You started the video (we didn't) while UG is paused: start UG where the video is.
+    const youStarted = this.prevVideoPaused === true && !info.paused && !info.ad && !pos.playing && now - this.client.lastPlaySentMs > 1500;
+    this.prevVideoPaused = info.paused;
+    if (youStarted && this.curve) {
+      const avSec = (this.profiles.active.avOffsetMs + (map?.offsets.avOffsetMs ?? 0)) / 1000;
+      const tau = Math.max(0, this.curve.tAt(v.vSec - avSec));
+      this.log(`video started by you at ${v.vSec.toFixed(2)} s: UG to ${tau.toFixed(2)} s and play`);
+      void this.adapter.control('seek', tau).then(() => this.adapter.control('play'));
+    }
+
+    this.engine.setParams({ avOffsetMs: this.profiles.active.avOffsetMs + (map?.offsets.avOffsetMs ?? 0), outOfRange: this.settings.outOfRange });
     const tabRate = feedForwardRate(pos.playing, pos.speed, pos.rate, pos.quality === 'fit', pos.segmentAgeMs);
     const out = this.engine.step(now, { tauSec: pos.tauSec, playing: pos.playing, rate: tabRate, epoch: pos.epoch }, {
       vSec: v.vSec,
@@ -199,6 +238,11 @@ export class Playback {
 
     const s = out.status;
     if (s.state !== this.lastState) this.log(`state: ${s.state}`);
+    // You paused the video while UG plays: pause UG too (its Play then restarts both).
+    if (s.state === 'video-paused' && this.lastState !== 'video-paused' && pos.playing) {
+      this.log('video paused by you: pausing UG');
+      void this.adapter.control('pause');
+    }
     this.lastState = s.state;
     const bar = pos.place?.bar ?? null;
     this.trace.push({
@@ -217,11 +261,13 @@ export class Playback {
     if (this.trace.length > TRACE_MAX) this.trace.splice(0, this.trace.length - TRACE_MAX);
 
     if (this.settings.muteUg) {
-      const videoPlays = pos.playing && s.state !== 'video-paused' && s.state !== 'out-of-range' && s.state !== 'before-video' && s.state !== 'after-video';
+      // Muted from the moment UG plays, including the lead-in before the video starts (a map
+      // that starts later in the video), so UG's track never sounds before the video takes over.
+      const videoPlays = pos.playing && s.state !== 'video-paused' && s.state !== 'out-of-range' && s.state !== 'after-video';
       if (videoPlays && this.mutedFrom === null) void this.mute();
       else if (!pos.playing && this.mutedFrom !== null) void this.unmute();
     }
-    this.view = { idle: null, status: s, bar, notes: this.notes(), p95Ms: this.p95(now) };
+    this.view = { idle: null, status: s, bar, notes: this.notes(), free: this.free, p95Ms: this.p95(now) };
   }
 
   private p95(now: number): number | null {

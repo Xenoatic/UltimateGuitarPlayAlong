@@ -11,6 +11,12 @@
     "128": "icons/icon128.png"
   },
   "permissions": ["storage"],
+  "web_accessible_resources": [
+    {
+      "resources": ["maps/bundle.json"],
+      "matches": ["https://*.ultimate-guitar.com/*"]
+    }
+  ],
   "content_scripts": [
     {
       "matches": ["https://*.ultimate-guitar.com/*"],

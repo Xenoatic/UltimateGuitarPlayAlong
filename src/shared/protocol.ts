@@ -25,6 +25,8 @@ export type VideoCommand =
   | { t: 'seek'; vSec: number }
   | { t: 'setRate'; rate: number }
   | { t: 'setVolume'; volume: number }
+  /** Hide YouTube's own captions (while the lyrics window shows the words, FR-L5). */
+  | { t: 'captions'; hide: boolean }
   /** tapKeyCode: KeyboardEvent.code to capture and forward (e.g. 'Space'), or null to stop. */
   | { t: 'config'; tapKeyCode: string | null };
 

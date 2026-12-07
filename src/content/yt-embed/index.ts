@@ -125,15 +125,34 @@ function startBridge(parentOrigin: string): void {
     });
   }
 
+  // YouTube's caption overlay; hidden with a style rule, so the viewer's caption setting is untouched.
+  let captionStyle: HTMLStyleElement | null = null;
+  function hideCaptions(hide: boolean): void {
+    if (hide && !captionStyle) {
+      captionStyle = document.createElement('style');
+      captionStyle.textContent = '.ytp-caption-window-container, .caption-window { display: none !important; }';
+      (document.head ?? document.documentElement).append(captionStyle);
+    } else if (!hide && captionStyle) {
+      captionStyle.remove();
+      captionStyle = null;
+    }
+  }
+
   function handle(cmd: VideoCommand): void {
     const v = ensureVideo();
     switch (cmd.t) {
       case 'play':
         if (!v || (!v.currentSrc && v.readyState === HTMLMediaElement.HAVE_NOTHING)) {
-          // Before the first play the embed hasn't attached a source yet: use YouTube's own button.
-          const button = document.querySelector<HTMLElement>('.ytp-large-play-button, .ytp-play-button');
-          if (button) button.click();
-          else send({ t: 'error', detail: 'No video and no play button found in the YouTube frame.' });
+          // Before the first play the embed hasn't attached a source yet. The page asks YouTube's
+          // player to start (IFrame API); if that hasn't worked within a second, press YouTube's
+          // big start button (only that one: the control-bar button toggles, and could pause it).
+          window.setTimeout(() => {
+            const now = ensureVideo();
+            if (now && (now.currentSrc || now.readyState > HTMLMediaElement.HAVE_NOTHING)) return;
+            const button = document.querySelector<HTMLElement>('.ytp-large-play-button');
+            if (button) button.click();
+            else send({ t: 'error', detail: "The video didn't start: click it once to load it." });
+          }, 1000);
         } else {
           v.play().catch((err: unknown) => {
             send({ t: 'error', detail: `play() was rejected: ${err instanceof Error ? err.name : String(err)}` });
@@ -155,6 +174,9 @@ function startBridge(parentOrigin: string): void {
         break;
       case 'config':
         tapKeyCode = cmd.tapKeyCode;
+        break;
+      case 'captions':
+        hideCaptions(cmd.hide);
         break;
     }
     sendSample();

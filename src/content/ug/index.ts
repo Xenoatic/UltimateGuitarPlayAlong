@@ -1,5 +1,8 @@
 // UG page content script (isolated world). Runs at document_start so the tap-key
 // listeners are in place before UG's; the UI is built once the DOM exists.
+// F1–F11 (2026-12-07): song settings, count-in, free run, bulk import, follow details in the Video window.
+// Phase 5c: one Sync window (scan, record, punch-in, edit) and map files bundled from maps/.
+// Phase 5a: the lyrics window (the UG tab's own lyrics).
 // Phase 4: the video follows UG's player (playback + Play window, audio setup profiles).
 // Phase 3: the sync window (record taps, clean up, save, preview) and the sync editor.
 // Phase 2: the UG adapter and its diagnostics window. Phase 1: floating video window and
@@ -7,14 +10,20 @@
 
 import { UgPageAdapter } from '../../adapters/ug/adapter';
 import { Diagnostics, overallState } from './diagnostics';
-import { EditorWindow } from './editor-window';
+import { MapFolder, saveMaps } from './map-folder';
+import { describeImport, exportAllMaps, importMapFiles } from './map-import';
+import { PlaybackHud } from './playback-hud';
+import { LyricsWindow } from './lyrics-window';
+import { MapStore } from './map-store';
 import { PlayWindow } from './play-window';
 import { Playback } from './playback';
 import { ProbePanel } from './probe-panel';
 import { Profiles } from './profiles';
 import { RateLab } from './rate-lab';
+import { SyncRecorder } from './sync-recorder';
 import { SyncSession } from './sync-session';
 import { SyncWindow } from './sync-window';
+import { loadJson, saveJson } from '../../shared/storage';
 import { TapCapture } from './tap-capture';
 import { button, h } from './ui/dom';
 import { CSS } from './ui/styles';
@@ -36,26 +45,71 @@ async function mountUi(): Promise<void> {
 
   const client = new VideoClient();
   const videoState = new VideoState(client);
-  const videoWindow = new VideoWindow(root, client, () => adapter.tabId);
+  const store = new MapStore();
+  const mapFolder = new MapFolder();
+  const videoWindow = new VideoWindow(root, client, () => adapter.tabId, store);
   const diagnostics = new Diagnostics(root, adapter);
-  const session = new SyncSession(adapter, videoWindow);
+  const session = new SyncSession(adapter, videoWindow, store);
   const profiles = new Profiles();
-  const syncWindow = new SyncWindow(root, adapter, client, videoState, session, tapCapture, profiles);
+  const recorder = new SyncRecorder(adapter, client, videoState, session, tapCapture);
   const playback = new Playback(adapter, session, client, videoState, profiles, () =>
-    syncWindow.isRecording
+    recorder.isRecording
       ? 'Recording a sync: the video is yours until you stop.'
-      : syncWindow.mismatch()
+      : recorder.mismatch()
         ? 'This sync was saved in the wrong tap mode (see the Sync window: one click fixes it).'
         : null);
-  const playWindow = new PlayWindow(root, playback, profiles);
+  const playWindow = new PlayWindow(root, playback, profiles, session, adapter);
+  // The song's lyrics timing, plus its delay (the singing moves with the recording).
+  const lyricsWindow = new LyricsWindow(root, adapter, client, () => (session.map?.song.lyricsMs ?? 0) + (session.map?.offsets.avOffsetMs ?? 0));
+
+  // The Video window shows how the video follows UG, and holds map import/export (F9, F11).
+  const hud = new PlaybackHud(playback, adapter);
+  const importFiles = h('input', { type: 'file', accept: '.json,application/json', multiple: true, hidden: true });
+  const mapsNote = h('div', { className: 'hint' });
+  importFiles.addEventListener('change', () => {
+    const files = [...(importFiles.files ?? [])];
+    importFiles.value = '';
+    if (!files.length) return;
+    void (async () => {
+      mapsNote.textContent = describeImport(await importMapFiles(files, store));
+      await session.load(true);
+      await videoWindow.refreshSynced();
+    })();
+  });
+  videoWindow.setSummary(hud.summary);
+  videoWindow.addDetails(
+    h('div', { className: 'row' },
+      button('Import maps…', () => importFiles.click(), 'Add sync maps someone shared: pick one or many .json files (map files, or an Export all file). No rebuild needed.'),
+      ...(mapFolder.supported
+        ? [
+            button('Save new to maps/', () => void saveMaps(mapFolder, store, 'new', null).then((t) => (mapsNote.textContent = t)), "Write every map that has no file in the repo's maps/ folder yet (the ones already there are left as they are)"),
+            button('Save all, overwrite', () => void saveMaps(mapFolder, store, 'all', null).then((t) => (mapsNote.textContent = t)), "Write every map into the repo's maps/ folder, overwriting the files already there"),
+          ]
+        : []),
+      button('Export all', () => void exportAllMaps(store, root).then((text) => (mapsNote.textContent = text)), 'Download every map (the bundled ones and yours) as one file to share'),
+      importFiles),
+    mapsNote,
+    hud.details,
+  );
   session.onChange(() => void videoWindow.refreshSynced());
-  const editor = new EditorWindow(root, adapter, session, videoState, client, syncWindow);
+  const syncWindow = new SyncWindow(root, {
+    adapter,
+    session,
+    recorder,
+    video: videoState,
+    client,
+    profiles,
+    showVideo: () => videoWindow.win.show(),
+    showDiagnostics: () => diagnostics.win.show(),
+    openVideo: (videoId) => videoWindow.open(videoId),
+    mapFolder,
+  });
   const rateLab = new RateLab(root, client, tapCapture);
   const probePanel = new ProbePanel(root);
 
   // The launcher's dot shows the adapter's worst layer at a glance (fails loudly, PRODUCT §7.3).
   const dot = h('span', { className: 'dot waiting', textContent: '●' });
-  const diagButton = button('', () => diagnostics.win.toggle(), "Show or hide the UG connection's diagnostics");
+  const diagButton = button('', () => diagnostics.win.toggle(), "The UG connection: details and tests (also in Sync → More → Diagnostics)");
   diagButton.append(dot, 'UG link');
   const updateDot = (): void => {
     dot.className = `dot ${overallState(adapter.layers())}`;
@@ -67,27 +121,69 @@ async function mountUi(): Promise<void> {
   window.setInterval(updateDot, 1000);
 
   // Quick switch for the audio setup (FR-P5).
-  const profileSwitch = h('select', { title: 'Audio setup (A/V offset and tap latency)' });
+  const profileSwitch = h('select', { title: 'Which audio setup you are using now (headphones, speakers…): each has its own delays. Set them up in the Audio window.' });
   const renderProfiles = (): void => {
-    profileSwitch.replaceChildren(...profiles.list.map((p, i) => h('option', { value: String(i), textContent: p.name })));
+    profileSwitch.replaceChildren(...profiles.list.map((p, i) => h('option', { value: String(i), textContent: `Audio: ${p.name}` })));
     profileSwitch.value = String(profiles.activeIndex);
   };
   profiles.onChange(renderProfiles);
   profileSwitch.addEventListener('change', () => void profiles.setActive(Number(profileSwitch.value)));
 
+  // Developer tools (rate lab, UG probe) stay out of the way unless switched on.
+  const DEV_KEY = 'settings:devTools';
+  const devButtons = [
+    button('Rate lab', () => rateLab.win.toggle(), 'Show or hide the rate lab'),
+    button('UG probe', () => probePanel.win.toggle(), "Record how UG's player works (investigation tool)"),
+  ];
+  let devOn = false;
+  const setDev = (on: boolean): void => {
+    devOn = on;
+    for (const b of devButtons) b.hidden = !on;
+    devToggle.textContent = on ? 'Dev ▴' : 'Dev ▾';
+  };
+  const devToggle = button('Dev ▾', () => {
+    setDev(!devOn);
+    void saveJson(DEV_KEY, devOn);
+  }, 'Developer tools: rate lab and UG probe');
+  devToggle.classList.add('dev');
+  setDev((await loadJson<boolean>(DEV_KEY)) === true);
+
+  // Hide every open window at once, and bring the same ones back with a second click.
+  const allWindows = [videoWindow.win, syncWindow.win, playWindow.win, lyricsWindow.win, diagnostics.win, rateLab.win, probePanel.win];
+  let stashed: typeof allWindows = [];
+  const hideAllBtn = button('Hide all', () => {
+    const open = allWindows.filter((w) => w.visible);
+    if (open.length) {
+      stashed = open;
+      for (const w of open) w.hide();
+    } else {
+      for (const w of stashed) w.show();
+      stashed = [];
+    }
+    renderHideAll();
+  }, 'Hide every Play-Along window; click again to bring the same ones back (the video keeps playing)');
+  const renderHideAll = (): void => {
+    const anyOpen = allWindows.some((w) => w.visible);
+    if (anyOpen && stashed.length) stashed = []; // you opened one yourself: start over
+    hideAllBtn.textContent = anyOpen ? 'Hide all' : stashed.length ? `Show all (${stashed.length})` : 'Hide all';
+    hideAllBtn.disabled = !anyOpen && !stashed.length;
+  };
+  window.setInterval(renderHideAll, 500);
+
   root.append(
     h('div', { className: 'launcher' },
-      button('Video', () => videoWindow.win.toggle(), 'Show or hide the YouTube window'),
-      button('Play', () => playWindow.win.toggle(), 'How the video is following UG, and the playback settings'),
+      hideAllBtn,
+      button('Video', () => videoWindow.win.toggle(), 'Show or hide the YouTube window (Details: pick a video, import maps, how it follows UG)'),
+      button('Sync', () => syncWindow.win.toggle(), 'Make and fix the sync map: scan bars, record, punch in, edit, export'),
+      button('Audio', () => playWindow.win.toggle(), 'Audio setups and delays (A/V offset, tap latency), playback settings, and how the video is following UG'),
+      button('Lyrics', () => lyricsWindow.win.toggle(), "The tab's lyrics, karaoke style, a little ahead of the singing"),
       profileSwitch,
-      button('Sync', () => syncWindow.win.toggle(), 'Record, check and save the sync between the video and the tab'),
-      button('Editor', () => editor.win.toggle(), 'Fix the sync bar by bar'),
       diagButton,
-      button('Rate lab', () => rateLab.win.toggle(), 'Show or hide the rate lab'),
-      button('UG probe', () => probePanel.win.toggle(), "Record how UG's player works (investigation tool)")),
+      devToggle,
+      ...devButtons),
   );
   await profiles.load();
-  await Promise.all([playback.init(), playWindow.init(), videoWindow.init(), diagnostics.init(), syncWindow.init(), editor.init(), rateLab.init(), probePanel.init()]);
+  await Promise.all([playback.init(), playWindow.init(), lyricsWindow.init(), videoWindow.init(), diagnostics.init(), syncWindow.init(), rateLab.init(), probePanel.init()]);
 }
 
 if (document.readyState === 'loading') {

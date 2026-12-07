@@ -6,7 +6,7 @@
 
 ## Current status
 
-**Phase 1 is done** (2026-12-05: the floating player and fine rate control are proven; see ROADMAP). **Phase 0**: exit criteria met (2026-12-05): the probe reports and UG's public bundles revealed and measured the player engine's API (findings log Q1–Q16, adapter design decided). **Phase 2** (UG adapter) is done (2026-12-06): bars, beats and the clock match UG on two tabs; repeats are still untested (findings Q17). **Phase 3** (tap-sync, cleanup, editor, video per tab) is done (2026-12-06, `5ad9967`). **Phase 4** (tab-master playback: `core/sync-engine`, playback loop, Play window, audio setups, auto-mute, trace export) is done (2026-12-06): typical error 2–20 ms on the user's song, 70% and bar jumps fine. Next per ROADMAP: Phase 5a (UG lyrics overlay). Update this line when a phase completes.
+**Phase 1 is done** (2026-12-05: the floating player and fine rate control are proven; see ROADMAP). **Phase 0**: exit criteria met (2026-12-05): the probe reports and UG's public bundles revealed and measured the player engine's API (findings log Q1–Q16, adapter design decided). **Phase 2** (UG adapter) is done (2026-12-06): bars, beats and the clock match UG on two tabs; repeats are still untested (findings Q17). **Phase 3** (tap-sync, cleanup, editor, video per tab) is done (2026-12-06, `5ad9967`). **Phase 4** (tab-master playback: `core/sync-engine`, playback loop, Play window, audio setups, auto-mute, trace export) is done (2026-12-06): typical error 2–20 ms on the user's song, 70% and bar jumps fine. **Phase 5a** (lyrics window from the UG tab's own lyrics) works (2026-12-06, user: "really good"); **5b is deferred** (user's call). **Phase 5c** (one Sync window + map files in `maps/`, schema `ugpa.syncmap/2` with takes) is built (2026-12-06) and waiting for the user's test. **Fixes F1–F14** (ROADMAP "Next: fixes from your tests") are built (2026-12-07) and in use: song settings in the Audio window saved in the map (`song` field: speed off/auto/%, lyrics ms, no-map start; delay = `offsets.avOffsetMs`), count-in, follow readout + Details in the Video window, free run with no map, bulk Import maps… / Export all, Save to maps/ (File System Access: this map / new only / all overwrite), Delete bars, Move map, Set tempo, Hide all; video and UG pause/play together; loops confirmed "very very accurate" (user, 2026-12-07). Committed 2026-12-07 with Phases 5a/5c and the first three map files in `maps/`. **Next:** the user's remaining tests from the F-list checklist. Update this line when a phase completes.
 
 **Decided in the Q&A (2026-12-05, PRODUCT §12):**
 
@@ -46,7 +46,7 @@
 - Unit suffixes in names: `…Sec` for media and tab seconds (float), `…Ms` for wall-clock milliseconds.
 - Wall clock = `performance.timeOrigin + performance.now()`. It can be compared across frames. Every sample is timestamped where it is taken, not where it is received.
 - `bar` means **performed** bar index: 0-based, repeats expanded. Use `writtenBar` + `occurrence` for notation positions.
-- Storage key `syncmap:<ugTabId>:<videoId>`, schema id `ugpa.syncmap/<n>`. Bumping the schema requires a migration in `core` with a test.
+- Storage key `syncmap:<ugTabId>:<videoId>` (local edits; `syncmapbase:…` = the map file's hash they were made on), schema id `ugpa.syncmap/<n>` (now /2). Bumping the schema requires a migration in `core` with a test. Map files in `maps/` are the shared copies; the extension can't write them (Export → the user moves the file).
 - TypeScript strict, ES2022, latest stable Chrome only. No `eval`, no remote code, no telemetry.
 
 ## Commands
@@ -61,13 +61,16 @@ Run typecheck and tests before telling the user a phase is ready. Claude can't r
 static/manifest.json        copied to dist/ by build.mjs
 build.mjs                   esbuild: one IIFE bundle per entry point
 src/core/                   pure logic + *.test.ts (youtube-url, samples, tab-clock = UG clock fit,
-                            timeline = bars/beats + locate, tap-cleanup = §6.2, syncmap = schema + recompute, syncmap-edit = edits +
-                            undo history, sync-engine = tab-master controller §6.3, …)
+                            timeline = bars/beats + locate, tap-cleanup = §6.2, syncmap = schema /2 (takes) + migration +
+                            recompute + file format, syncmap-edit = edits + takes + undo history, map-layers = bundled file vs
+                            local edits, sync-engine = tab-master controller §6.3, lyrics = timed lines + lyricsAt, …)
 src/shared/                 protocol.ts (VideoBridge), clock.ts, storage.ts
-src/content/ug/             UG page content script: index.ts, video-client, video-state (video clock), video-window,
-                            sync-window (record/preview/punch-in), sync-session (map + undo, shared),
-                            editor-window (canvas sync editor), playback (tab-master loop, mute, trace),
-                            play-window (HUD + settings), profiles (audio setups), diagnostics (UG link window), metronome (ClickScheduler +
+src/content/ug/             UG page content script: index.ts (launcher), video-client, video-state (video clock), video-window,
+                            sync-window (THE mapping window: status strip, record, canvas editor, export/import),
+                            sync-recorder (takes, preview clicks, import downbeats), sync-session (map + undo, shared),
+                            map-store (bundled map files + local edits), playback (tab-master loop, mute, trace),
+                            play-window (the Audio window: song settings, playback settings, audio setups), playback-hud (follow readout, shown in the Video window), map-import (bulk import, Export all), profiles (audio setups), lyrics-window (karaoke lyrics),
+                            diagnostics (UG link window), metronome (ClickScheduler +
                             metronome), rate-lab (Phase 1 only),
                             probe-panel, tap-capture, ui/ (floating windows, Shadow DOM)
 src/content/ug-main/        MAIN-world script (document_start): always starts the UG bridge; probe/ =
@@ -75,8 +78,9 @@ src/content/ug-main/        MAIN-world script (document_start): always starts th
 src/content/yt-embed/       VideoBridge server inside the youtube.com/embed iframe
 src/adapters/adapter.ts     the UgAdapter interface (PRODUCT §7.3) everything else uses
 src/adapters/ug/            the only UG-specific code: adapter.ts (isolated world, UgPageAdapter),
-                            protocol.ts (bridge messages), tab-url.ts, main/bridge.ts (MAIN-world hooks,
+                            protocol.ts (bridge messages), tab-url.ts, lyrics-markup.ts (UG's lyrics markup), main/bridge.ts (MAIN-world hooks,
                             polling, scans, control), main/xtz-locate.ts (finds UG's player engine)
+maps/                       sync map files (one .json per tab + video), bundled by build.mjs into dist/maps/bundle.json
 static/icons/               extension icons (PNG), rendered from tools/render-icons.mjs (also writes assets/icon.svg)
 ```
 

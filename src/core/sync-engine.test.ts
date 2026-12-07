@@ -423,3 +423,10 @@ describe('feed-forward tab rate', () => {
     expect(feedForwardRate(true, 1, 0.7, true, 3000)).toBe(0.7);
   });
 });
+
+describe('sync curve, video time to tab time', () => {
+  const curve = SyncCurve.fromPoints([{ tSec: 0, vSec: 5 }, { tSec: 2, vSec: 7.2 }, { tSec: 4, vSec: 9.2 }]);
+  it('inverts the curve inside the anchors and past both ends', () => {
+    for (const t of [-1.5, 0, 0.7, 2, 3.3, 4, 6.5]) expect(curve.tAt(curve.at(t).vSec)).toBeCloseTo(t, 9);
+  });
+});

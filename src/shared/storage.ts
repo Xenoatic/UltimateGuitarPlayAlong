@@ -30,3 +30,11 @@ export async function listKeys(prefix: string): Promise<string[]> {
     return [];
   }
 }
+
+export async function removeKeys(...keys: string[]): Promise<void> {
+  try {
+    await chrome.storage.local.remove(keys);
+  } catch (err) {
+    console.warn('[UG Play-Along] storage remove failed', err);
+  }
+}
