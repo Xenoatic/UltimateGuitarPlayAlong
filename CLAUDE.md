@@ -15,7 +15,7 @@
 - UG audio auto-muted during playback.
 - Audio setup profiles (output varies).
 - The user mostly syncs official music videos. All of those tested embed fine, so the separate-tab transport (Phase 2b) is deferred until a video won't embed.
-- Local git only; never push.
+- Git: commit locally; push to origin (GitHub) only when the user asks.
 - Lyrics: the UG tab's own lyrics are the primary source, shown with a lead time (default 1.0 s, real seconds) so each line appears before it is sung. YouTube captions are hidden while the lyrics window is on. A UG-lyrics overlay can come right after Phase 2 (Phase 5a).
 
 ## Docs (read before working)

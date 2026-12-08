@@ -81,6 +81,10 @@ export class Playback {
   private lastState: EngineState | null = null;
   /** Whether the video was paused at the last tick (to see you start it). */
   private prevVideoPaused: boolean | null = null;
+  /** UG's state at the last tick, to see the tab end. */
+  private prevTab: { playing: boolean; tauSec: number } | null = null;
+  /** The tab ended and the video plays on to its own end (outro, reverb) until you play or pause. */
+  private outro = false;
   /** UG's volume before we muted it, while muted. */
   private mutedFrom: number | null = null;
   private muteBusy = false;
@@ -139,6 +143,7 @@ export class Playback {
     this.view = { idle: reason, status: null, bar: null, notes: this.notes(), free: null, p95Ms: null };
     this.lastState = null;
     this.prevVideoPaused = null;
+    this.prevTab = null;
     // Start fresh when following resumes (the engine then acts as if UG had just changed).
     this.engine?.reset();
     if (this.mutedFrom !== null) void this.unmute();
@@ -203,6 +208,26 @@ export class Playback {
     const v = this.video.now(now);
     const info = this.video.info();
     if (!v || !info) return this.setIdle("The video isn't connected yet.");
+
+    // The tab ended (UG stopped within its last bar while playing): don't pause the video with
+    // it, let the recording play on (outro, reverb) until you start UG again or pause the video.
+    const lastBar = timeline?.bars[timeline.bars.length - 1];
+    const endSec = timeline ? timeline.endSec : null;
+    const tabEnded = this.prevTab?.playing === true && !pos.playing && endSec !== null && this.prevTab.tauSec >= endSec - Math.max(1, lastBar?.durSec ?? 0);
+    this.prevTab = { playing: pos.playing, tauSec: pos.tauSec };
+    if (tabEnded && !info.paused && !this.outro) {
+      this.outro = true;
+      this.log('tab ended: the video plays on');
+    }
+    if (this.outro) {
+      if (!pos.playing && !info.paused) {
+        this.setIdle('The tab ended: the video plays on to its end (pause it, or play UG, to carry on).');
+        this.prevTab = { playing: pos.playing, tauSec: pos.tauSec };
+        return;
+      }
+      this.outro = false;
+      this.log('outro over');
+    }
 
     // You started the video (we didn't) while UG is paused: start UG where the video is.
     const youStarted = this.prevVideoPaused === true && !info.paused && !info.ad && !pos.playing && now - this.client.lastPlaySentMs > 1500;

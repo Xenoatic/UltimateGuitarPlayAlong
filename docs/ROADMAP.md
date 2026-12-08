@@ -18,11 +18,12 @@
 | 5a | Lyrics window from the UG tab's own lyrics | ✅ Works (2026-12-06) |
 | 5b | Other lyric sources: paste + tap, LRCLIB | ⏸ Deferred until after Phase 6 (your call) |
 | 5c | One Sync window + map files in the repo | 🔨 Built, some tests left |
-| Fixes | F1–F22 from your tests | 🔨 Built, some tests left |
+| Fixes | F1–F26 from your tests | 🔨 Built, some tests left |
+| 8 | **Auto-map**: one button makes the sync map from the video's sound | 🔨 Started 2026-12-07 (your pick, before Phase 6) |
 | 6 | Polish: options page, calibration, shortcuts | ⬜ Not started (partly covered by the fixes) |
 | 7 | Optional: "tab follows video" mode | ⬜ Not started |
 
-**Next:** your remaining tests in [Fixes](#fixes-from-your-tests-f1f22) and [Phase 5c](#phase-5c-one-sync-window--map-files-in-the-repo), then Phase 6.
+**Next:** Phase 8 (Auto-map): run ✨ Auto-map on your three tapped songs. Then Phase 6.
 
 Decided in the Q&A (PRODUCT §12): the tab leads; TypeScript + esbuild; UG audio auto-muted; audio setup profiles; UG's own lyrics with a lead time.
 
@@ -200,7 +201,7 @@ Goal: make a map from one window, and keep maps as files in the repo so they shi
 
 ---
 
-## Fixes from your tests (F1–F22)
+## Fixes from your tests (F1–F26)
 
 **Steps**: what was built (all done).
 
@@ -239,6 +240,10 @@ Map files and windows:
 - [x] **F19. Save to maps/ ▾** (Sync window): This map / New maps only (skip existing) / All maps, overwrite / Choose folder…
 - [x] **F20. Hide all / Show all** windows (launcher)
 - [x] **F22. Scan maps folder** (Video → Details): adds every map file in the folder (subfolders too) to Chrome, no build needed. For people you share the extension with
+- [x] **F23. Typing in our boxes moved UG** (digits are UG shortcuts): keys typed in the extension's boxes stop at its windows
+- [x] **F24. From this bar on: ◀50 ◀10 10▶ 50▶** (Sync window): moves the bar playing now and everything after it, no selection needed
+- [x] **F25. + bar before / + bar after** (Sync window, Map chip): adds the tab's next bar at the tempo beside it, no punch-in needed
+- [x] **F26. The video plays on after the tab ends** (outro, reverb) instead of stopping with UG; pausing the video or playing UG ends that
 
 **Your tests**
 - [x] F1: lyrics timing tuned (about 410 ms on your song)
@@ -263,6 +268,37 @@ Map files and windows:
 - [ ] F20: Hide all hides every window; Show all brings them back
 - [ ] F21: reloading the page leaves the video paused
 - [x] F22: put a map file in `maps/`, Video → Details → **Scan maps folder** (pick the folder the first time): the note says it was added
+- [ ] F23: type numbers in the BPM or "starts at bar" box: UG's cursor stays put
+- [ ] F24: while playing, press 10▶ a few times: the bars before stay, the rest move; Undo works
+- [ ] F25: + bar before / + bar after add one bar each press, at the right tempo
+- [ ] F26: let UG play to the end of the tab: the video carries on to its own end
+
+---
+
+## Phase 8: Auto-map
+
+Goal: a button in the Sync window that makes the whole map from the video's sound, with no tapping. You fix any wrong guess with the existing tools (Move map, Fix selection, Delete, Set tempo, punch-in).
+
+Decided (2026-12-07): fully automatic, including where bar 1 is; our own analysis code in `src/core` (no library). How it works: while the video plays once (at 2× if that works), the YouTube frame records its sound. The extension finds the beats, guided by the tempo and bar lengths UG already gives us, then lines the tab's bars up with them. The result is saved as a take, like your taps.
+
+**Steps**
+- [x] 1. Audio capture test: Sync → More → **Test audio capture** (records 6 s at 1× and 4 s at 2×, reports level, gaps and timing)
+- [x] 2. Record a whole song's sound at 2× (no pitch correction: plain resampling keeps the onsets sharp)
+- [x] 3. Onset detection: where notes start, plus a bass version for downbeats (`core/auto-map`, unit-tested)
+- [x] 4. Beat tracking near the tab's tempo (`core/auto-map`, unit-tested: steady, speeding up, a 3/4 bar)
+- [x] 5. Line the tab's beats up with them: bar 1 where the music starts, beat 1 from the bass accents
+- [x] 6. **✨ Auto-map** button (Sync window, record row): saves the result as an every-beat take; with a map already there, compares and asks first
+- [x] 6b. Every tab beat placed in order, judged against the local tempo, so none can be skipped (Father Christmas slipped twice without it)
+- [x] 6c. Breaks: bars with no beats heard are flagged as problems ("after a break: check beat 1"), smoothing stops at them, and beat 1 is found again after each from the bass and **chord changes**
+- [x] 6d. Sync window: ◀ beat / beat ▶ moves the bar lines from the selected bar on by one beat (manual fallback, undoable)
+- [x] 6e. Break check: Problem ▶ on the bar after a break turns on Preview clicks, plays into it and asks "◀ One beat earlier / ✓ Beat 1 is right / One beat later ▶" (✓ clears the problem). Why: on Father Christmas the sound can't tell beat 1 after the break (checked against the song file: bass, chord changes and the sung syllables all point the wrong way or nowhere), so Auto-map's answer there needs your ear
+- [x] 6f. "From this bar on: ◀50 ◀10 10▶ 50▶" in the Sync window: moves the bar playing now (or the selected bar when paused) and everything after it, taps included; no selection needed
+- [ ] 7. Accuracy check against your three tapped maps, and the capture delay measured from them (Father Christmas, Run Rudolph Run, Christmas Wrapping)
+
+**Your tests**
+- [x] Step 1: Test audio capture says ✓ at 1× and 2× (2026-12-07: −18 dB, 0 gaps, video moved exactly 1.00× and 2.00×)
+- [ ] Auto-map on your three tapped songs: close to your maps?
+- [x] Auto-map on a new song: playable after at most a couple of fixes (2026-12-07, you: "automap seems to be good, it's not too hard to adjust it")
 
 ---
 
@@ -271,6 +307,7 @@ Map files and windows:
 **Steps**
 - [x] Export and import of the whole library (done as F11, F19, F22)
 - [x] Warning when UG changed the tab since the map was made (done in 5c: the Sync window's status strip)
+- [ ] Sync window redesign (you, 2026-12-07: "the interface is just awful"): too many buttons in rows, useful ones (Shift all, nudges) hidden under More. Later; practising comes first
 - [ ] Options page: all settings, and a map library (list, rename, delete, set default video)
 - [ ] Calibration wizards: tap latency (tap to a click) and A/V offset
 - [ ] Better error and empty states
@@ -294,7 +331,7 @@ Only if steering the video's rate sounds bad on some songs.
 
 ## Backlog (not planned)
 
-- Auto-sync suggestions from audio onset detection
+- (Auto-sync from audio is now Phase 8)
 - Anchors that allow video jumps, for recordings with sections the tab doesn't have
 - A-B practice loops driven from the extension, with a count-in before each restart
 - Several tabs or instruments synced to the same video

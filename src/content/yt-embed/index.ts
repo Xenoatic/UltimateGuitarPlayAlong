@@ -25,6 +25,9 @@ function startBridge(parentOrigin: string): void {
   let port: MessagePort | null = null;
   let video: HTMLVideoElement | null = null;
   let desiredRate = 1;
+  let desiredPitch = true;
+  /** Whether the video was muted before we muted it (null: we haven't). */
+  let mutedBefore: boolean | null = null;
   let tapKeyCode: string | null = null;
   let waiting = false;
   let lastStatus = '';
@@ -71,7 +74,7 @@ function startBridge(parentOrigin: string): void {
 
   function applyRate(): void {
     if (!video || isAd()) return;
-    video.preservesPitch = true;
+    if (video.preservesPitch !== desiredPitch) video.preservesPitch = desiredPitch;
     if (video.playbackRate !== desiredRate) video.playbackRate = desiredRate;
   }
 
@@ -138,6 +141,66 @@ function startBridge(parentOrigin: string): void {
     }
   }
 
+  // --- Audio capture (Auto-map, Phase 8): the video's sound through captureStream, mono,
+  // downsampled to about 11 kHz, sent in blocks of ~93 ms with the video time.
+  let capture: { ctx: AudioContext; node: ScriptProcessorNode; stream: MediaStream; src: MediaStreamAudioSourceNode | null } | null = null;
+  const DEFAULT_RATE = 11025;
+
+  function stopCapture(detail: string): void {
+    if (capture) {
+      capture.node.disconnect();
+      capture.src?.disconnect();
+      void capture.ctx.close();
+      capture = null;
+    }
+    send({ t: 'captureState', on: false, detail });
+  }
+
+  function startCapture(targetRate: number): void {
+    if (capture) return;
+    const v = ensureVideo();
+    const grab = v && (v as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
+    if (!v || !grab) return send({ t: 'captureState', on: false, detail: v ? 'This browser has no video.captureStream().' : 'No video element yet.' });
+    let stream: MediaStream;
+    try {
+      stream = grab.call(v);
+    } catch (err) {
+      return send({ t: 'captureState', on: false, detail: `captureStream() failed: ${String(err)}` });
+    }
+    const ctx = new AudioContext();
+    const node = ctx.createScriptProcessor(4096, 2, 1);
+    const cap = { ctx, node, stream, src: null as MediaStreamAudioSourceNode | null };
+    capture = cap;
+    const factor = Math.max(1, Math.round(ctx.sampleRate / targetRate));
+    node.onaudioprocess = (e) => {
+      const input = e.inputBuffer;
+      const chans = Array.from({ length: input.numberOfChannels }, (_, i) => input.getChannelData(i));
+      const out = new Float32Array(Math.floor(input.length / factor));
+      for (let i = 0; i < out.length; i++) {
+        let sum = 0;
+        for (let j = i * factor; j < (i + 1) * factor; j++) for (const c of chans) sum += c[j]!;
+        out[i] = sum / (factor * chans.length);
+      }
+      const vid = video;
+      const event: VideoEvent = {
+        t: 'audio', wallMs: wallNowMs(), vSec: vid?.currentTime ?? 0, rate: vid?.playbackRate ?? 1, paused: vid?.paused ?? true, ad: isAd(),
+        ctxSec: e.playbackTime, sampleRate: ctx.sampleRate / factor, samples: out,
+      };
+      port?.postMessage(event, [out.buffer]);
+    };
+    node.connect(ctx.destination); // a ScriptProcessor only runs when connected (its output is silence)
+    // The stream has an audio track only once the video has sound: connect when it appears.
+    const connect = (): boolean => {
+      if (cap.src || capture !== cap || stream.getAudioTracks().length === 0) return !!cap.src;
+      cap.src = ctx.createMediaStreamSource(stream);
+      cap.src.connect(node);
+      send({ t: 'captureState', on: true, detail: `capturing at ${ctx.sampleRate} Hz → ${ctx.sampleRate / factor} Hz, audio ${ctx.state}` });
+      return true;
+    };
+    if (!connect()) stream.addEventListener('addtrack', () => connect());
+    void ctx.resume().catch(() => undefined);
+  }
+
   function handle(cmd: VideoCommand): void {
     const v = ensureVideo();
     switch (cmd.t) {
@@ -169,16 +232,31 @@ function startBridge(parentOrigin: string): void {
         break;
       case 'setRate':
         desiredRate = Math.min(MAX_RATE, Math.max(MIN_RATE, cmd.rate));
+        desiredPitch = cmd.preservesPitch ?? true;
         applyRate();
         break;
       case 'setVolume':
         if (v) v.volume = Math.min(1, Math.max(0, cmd.volume));
+        break;
+      case 'setMuted':
+        if (!v) break;
+        if (cmd.muted) {
+          mutedBefore ??= v.muted;
+          v.muted = true;
+        } else if (mutedBefore !== null) {
+          v.muted = mutedBefore;
+          mutedBefore = null;
+        }
         break;
       case 'config':
         tapKeyCode = cmd.tapKeyCode;
         break;
       case 'captions':
         hideCaptions(cmd.hide);
+        break;
+      case 'capture':
+        if (cmd.on) startCapture(cmd.sampleRate ?? DEFAULT_RATE);
+        else stopCapture('stopped');
         break;
     }
     sendSample();

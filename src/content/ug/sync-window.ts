@@ -15,9 +15,11 @@
 // double-click plays from a bar; wheel zooms; drag scrolls. The bar is picked where the button
 // goes down, and the view holds still while the button is down.
 
+import type { AudioCapture } from './audio-capture';
+import { AUTO_MAP_RATES, type AutoMapper, type AutoMapRate } from './auto-map';
 import type { UgAdapter } from '../../adapters/adapter';
 import { fingerprintMatches, parseMapFile, parseSyncMap, recomputeAnchors, serializeSyncMap, syncMapFileName, type Anchor, type Smoothing, type SyncMap, type TapMode } from '../../core/syncmap';
-import { barTempo, deleteBars, firstMapBar, fixBars, moveBars, setTempo, nudge, recompute, setPinned, setSmoothing, setUnsynced, shiftAll, toggleSectionBreak, useTaps, type AnchorKey } from '../../core/syncmap-edit';
+import { addBar, barTempo, deleteBars, shiftBeatsFrom, shiftFrom, breakProblems, resolveBreak, firstMapBar, fixBars, moveBars, setTempo, nudge, recompute, setPinned, setSmoothing, setUnsynced, shiftAll, toggleSectionBreak, useTaps, type AnchorKey } from '../../core/syncmap-edit';
 import { saveMaps, type MapFolder, type SaveChoice } from './map-folder';
 import { describeImport, importMapFiles } from './map-import';
 import type { MapSource } from './map-store';
@@ -85,6 +87,9 @@ export interface SyncWindowDeps {
   openVideo: (videoId: string) => void;
   /** The repo's maps/ folder, for one-click saves. */
   mapFolder: MapFolder;
+  /** The video's sound (Auto-map, Phase 8). */
+  audioCapture: AudioCapture;
+  autoMapper: AutoMapper;
 }
 
 export class SyncWindow {
@@ -104,6 +109,7 @@ export class SyncWindow {
   private readonly exportBtn: HTMLButtonElement;
   private readonly saveBtn: HTMLButtonElement;
   private readonly saveMenu: HTMLDivElement;
+  private readonly autoMenu: HTMLDivElement;
   private readonly revertBtn: HTMLButtonElement;
   private readonly keepBtn: HTMLButtonElement;
   private readonly importMapFile = h('input', { type: 'file', accept: '.json,application/json', multiple: true, hidden: true });
@@ -119,6 +125,7 @@ export class SyncWindow {
 
   // Record row.
   private readonly recordBtn: HTMLButtonElement;
+  private readonly autoBtn: HTMLButtonElement;
   private readonly fromBar = h('input', { type: 'number', min: '1', value: '1', title: 'The bar of your first tap (as UG numbers it). Selecting a bar below fills it in.' });
   private readonly mode = h('select', { title: 'Tap on beat 1 of every bar, or on every beat. Fixed once the map has bars (Start over to change).' },
     h('option', { value: 'beat', textContent: 'Every beat' }),
@@ -127,6 +134,11 @@ export class SyncWindow {
   private readonly latency = h('input', { type: 'number', step: '5', value: '0', title: 'Your tap latency: taps are moved earlier by this much. Saved in the audio setup (launcher). Re-run cleanup (More) applies a new value to an existing map.' });
   private readonly previewBtn: HTMLButtonElement;
   private readonly modeWarn = h('div', { className: 'status warn', hidden: true });
+  /** The break check: shown when Problem ▶ lands on the bar after a break (Auto-map). */
+  private readonly breakText = h('span', { className: 'k' });
+  private readonly breakRow = h('div', { className: 'status warn', hidden: true });
+  /** The bar the break check is about (0-based), or null. */
+  private breakBar: number | null = null;
   private readonly modeFixBtn: HTMLButtonElement;
   private readonly modeFixRow: HTMLDivElement;
 
@@ -187,6 +199,15 @@ export class SyncWindow {
       choice('New maps only', 'new', "Every map that has no file in the folder yet; maps already there are left as they are"),
       choice('All maps, overwrite', 'all', 'Every map (all songs, all videos), overwriting the files already there'),
       button('Choose folder…', () => void this.chooseFolder(), "Pick the folder to save into (the repo's maps/ folder)"));
+    const speedLabel: Record<AutoMapRate, string> = { 1: '1× (slowest)', 2: '2× (recommended)', 3: '3×', 4: '4× (fastest)' };
+    this.autoMenu = h('div', { className: 'row', hidden: true },
+      h('span', { className: 'k', textContent: 'Auto-map: listen at' }),
+      ...AUTO_MAP_RATES.map((r) =>
+        button(speedLabel[r], () => this.startAuto(r), `Plays the whole video at ${r}× while listening: a ${Math.round(4 / r)}-minute wait for a 4-minute song`)),
+      h('span', { className: 'k', textContent: "⚠ Above 2× is faster but may give worse results (YouTube can stall, timing gets coarser). If the map sounds off, run it again at 2×." }),
+      button('Cancel', () => {
+        this.autoMenu.hidden = true;
+      }));
     this.revertBtn = button('Use the file', () => void this.revert(), 'Drop your local edits and use the map file (Undo brings them back while the page is open)');
     this.keepBtn = button('Keep mine', () => void session.keepMine(), 'Keep your edits over the changed map file');
     this.startBar.style.width = '52px';
@@ -197,11 +218,18 @@ export class SyncWindow {
       if (e.key === 'Enter') void this.applyTempo();
     });
     this.moveWrap = h('span', { className: 'chip' }, h('span', { textContent: 'starts at bar' }), this.startBar,
-      button('Move', () => void this.moveMap(), 'Move the whole map so it starts at this bar (your taps stay put in the video)'));
+      button('Move', () => void this.moveMap(), 'Move the whole map so it starts at this bar (your taps stay put in the video)'),
+      button('+ bar before', () => void this.addOneBar('start'), "Add the tab's bar before the map's first bar, at the first bar's tempo and with its own beats (no tapping). Press again for more. Undoable."),
+      button('+ bar after', () => void this.addOneBar('end'), "Add the tab's bar after the map's last bar, at the last bar's tempo (no tapping). Press again for more. Undoable."));
     this.startBar.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') void this.moveMap();
     });
     this.recordBtn = button('● Record from bar', () => this.toggleRecord(), this.recordTitle);
+    this.autoBtn = button('✨ Auto-map', () => this.toggleAuto(),
+      "Makes the whole map from the video's sound: plays it once at double speed (the pitch goes up, that's expected), finds the beats and lines the tab's bars up with them. With a map already there, it compares the two and asks before replacing yours.");
+    deps.autoMapper.say = (text) => {
+      this.note = text;
+    };
     this.previewBtn = button('Preview clicks', () => recorder.togglePreview(), 'A click at every synced bar over the video: drifting clicks show where the sync is off');
     this.modeFixBtn = button('', () => void recorder.fixTapMode(), 'Re-read your saved taps in the other mode and rebuild the sync (undoable)');
     this.modeFixRow = h('div', { className: 'row', hidden: true }, this.modeFixBtn);
@@ -225,9 +253,17 @@ export class SyncWindow {
       button('Import downbeats…', () => this.importBeatsFile.click(), 'Load a text file of downbeat times in video seconds (one per line) as the first take, from the "Record from bar" bar. Replaces the map (undoable).'),
       button('Import maps…', () => this.importMapFile.click(), 'Load map .json files (one or many, any tab: e.g. from the repo, or an Export all file)'),
       button('Start over', () => void recorder.startOver(), 'Clear every take and bar of this map (undoable)'),
+      button('Test audio capture', () => void this.testCapture(), 'Auto-map, step 1: plays 10 s of the video (6 s normal, 4 s at double speed) and checks that its sound can be recorded'),
       button('Diagnostics', () => deps.showDiagnostics(), "The UG connection's details and tests (metronome check, control tests, Copy diagnostics)"),
       this.importBeatsFile, this.importMapFile);
 
+    this.breakRow.append(
+      this.breakText,
+      button('◀ One beat earlier', () => void this.breakFix(-1), 'Beat 1 comes one beat earlier than the click: move the bar lines from here to the end one beat earlier, and play again'),
+      button('✓ Beat 1 is right', () => void this.breakFix(0), 'The click lands on beat 1: mark this break as checked'),
+      button('One beat later ▶', () => void this.breakFix(1), 'Beat 1 comes one beat later than the click: move the bar lines from here to the end one beat later, and play again'),
+      button('▶ Play again', () => this.d.recorder.goToBar(this.breakBar ?? 0), 'Play from the bar before this one'),
+      button('Close', () => this.hideBreakCheck()));
     this.win.body.append(
       h('div', { className: 'strip' },
         h('div', { className: 'chip' }, this.ugDot, h('b', { textContent: 'UG' }), this.ugText,
@@ -235,8 +271,9 @@ export class SyncWindow {
         h('div', { className: 'chip' }, this.videoDot, h('b', { textContent: 'Video' }), this.videoText, button('Show', () => deps.showVideo(), 'Show the video window')),
         h('div', { className: 'chip' }, this.mapDot, h('b', { textContent: 'Map' }), this.mapText, this.moveWrap, this.saveBtn, this.exportBtn, this.keepBtn, this.revertBtn)),
       this.saveMenu,
+      this.autoMenu,
       h('div', { className: 'row' },
-        this.recordBtn, this.fromBar,
+        this.autoBtn, this.recordBtn, this.fromBar,
         h('span', { className: 'k', textContent: 'Taps on' }), this.mode,
         h('span', { className: 'k', textContent: 'Video speed' }), this.speed,
         h('span', { className: 'k', textContent: 'Tap latency' }), this.latency, h('span', { className: 'k', textContent: 'ms' }),
@@ -248,6 +285,10 @@ export class SyncWindow {
       h('div', { className: 'row' },
         this.playBtn,
         button('↺ 5 s', () => this.seekBy(-5), 'Back 5 seconds'),
+        h('span', { className: 'k', textContent: 'From this bar on:' }),
+        ...[-50, -10, 10, 50].map((ms) =>
+          button(ms < 0 ? `◀${-ms}` : `${ms}▶`, () => void this.shiftFromHere(ms / 1000),
+            `Move the bar playing now and every bar after it ${Math.abs(ms)} ms ${ms < 0 ? 'earlier' : 'later'} (no need to select; works while playing). Use when the sync is right up to here and then a little off. Undoable.`)),
         button('▶ From selection', () => this.playSelection(), 'Play from just before the selected bar'),
         button('◀ Problem', () => this.nextProblem(-1), 'Previous flagged bar'),
         button('Problem ▶', () => this.nextProblem(1), 'Next flagged bar: selects it and plays from just before it'),
@@ -256,10 +297,13 @@ export class SyncWindow {
         h('span', { className: 'k', textContent: 'Bars' }), this.tempoFrom, h('span', { className: 'k', textContent: '–' }), this.tempoTo,
         this.tempoBpm, h('span', { className: 'k', textContent: 'BPM' }),
         button('Set tempo', () => void this.applyTempo(), 'Lay these bars out at exactly this tempo (pinned). If the map has bars before them, the first bar keeps its place; for an intro before the map, they end where the map starts. Undoable.'),
+        button('◀ beat', () => void this.shiftBeats(-1), 'From the selected bar to the end, move every bar line one beat earlier in the video (for a map that slipped a beat, e.g. after a break). Your taps stay; only which beat counts as 1 changes. Undoable.'),
+        button('beat ▶', () => void this.shiftBeats(1), 'From the selected bar to the end, move every bar line one beat later in the video (for a map that slipped a beat, e.g. after a break). Your taps stay; only which beat counts as 1 changes. Undoable.'),
         button('Delete', () => void this.deleteSelection(), 'Take the selected bars out of the map, taps and all (Delete key). The video plays them from the bars around them; at the start or end of the map, it carries on at the same tempo.'),
         this.smoothing,
         this.undoBtn, this.redoBtn,
         this.moreBtn),
+      this.breakRow,
       this.moreRow,
       this.canvas,
       this.info,
@@ -345,7 +389,7 @@ export class SyncWindow {
     this.videoText.textContent = !ids ? 'none loaded' : `${ids.videoId}${video.connected ? '' : ' (connecting…)'}`;
 
     const src: MapSource = session.hasMap ? session.source : 'none';
-    const flagged = map?.anchors.filter((a) => a.flag).length ?? 0;
+    const flagged = (map?.anchors.filter((a) => a.flag).length ?? 0) + (map ? breakProblems(map).size : 0);
     const bars = (map?.anchors ?? []).filter((a) => a.beat === 0);
     this.mapDot.className = `dot ${src === 'none' ? 'waiting' : src === 'conflict' || flagged ? 'warn' : 'ok'}`;
     const range = bars.length ? `bars ${bars[0]!.bar + 1}–${bars[bars.length - 1]!.bar + 1}${flagged ? `, ${flagged} flagged` : ''} · ` : '';
@@ -353,7 +397,8 @@ export class SyncWindow {
     this.mapText.textContent = `${range}${SOURCE_TEXT[src]}${problems}`;
     this.mapText.title = session.bundled ? `maps/${session.bundled.file}` : '';
     // Record needs the bars (the Scan bars button is in the UG chip above).
-    this.recordBtn.disabled = !timeline && !this.d.recorder.isRecording;
+    this.recordBtn.disabled = (!timeline && !this.d.recorder.isRecording) || this.d.autoMapper.running;
+    this.autoBtn.disabled = this.d.recorder.isRecording && !this.d.autoMapper.running;
     this.recordBtn.title = timeline ? this.recordTitle : 'Scan the bars first (Scan bars, top left)';
     this.exportBtn.hidden = !session.hasMap;
     this.saveBtn.hidden = !this.d.mapFolder.supported;
@@ -376,6 +421,37 @@ export class SyncWindow {
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     const file = this.d.session.bundled?.file;
     this.note = `Downloaded ${name}: move it into the repo's maps/ folder${file && file !== name ? ` (and delete the old maps/${file})` : ''}, commit it, then npm run build and ↻ the extension.`;
+  }
+
+  /** ✨ Auto-map opens the speed menu; while running, it stops. */
+  private toggleAuto(): void {
+    const a = this.d.autoMapper;
+    if (a.running) {
+      a.stop();
+      this.refreshAuto();
+    } else {
+      this.autoMenu.hidden = !this.autoMenu.hidden;
+      this.autoBtn.blur();
+    }
+  }
+
+  private startAuto(rate: AutoMapRate): void {
+    this.autoMenu.hidden = true;
+    void this.d.autoMapper.run(rate).finally(() => this.refreshAuto());
+    this.refreshAuto();
+  }
+
+  private refreshAuto(): void {
+    const on = this.d.autoMapper.running;
+    this.autoBtn.textContent = on ? '■ Stop Auto-map' : '✨ Auto-map';
+    this.autoBtn.classList.toggle('on', on);
+    this.recordBtn.disabled = on || (!this.d.adapter.timeline() && !this.d.recorder.isRecording);
+    this.autoBtn.blur();
+  }
+
+  private async testCapture(): Promise<void> {
+    this.note = 'Testing audio capture: the video plays for 10 s…';
+    this.note = await this.d.audioCapture.test();
   }
 
   private async saveToFolder(choice: SaveChoice): Promise<void> {
@@ -610,7 +686,8 @@ export class SyncWindow {
   private nextProblem(dir: 1 | -1): void {
     const m = this.map;
     if (!m) return;
-    const flagged = [...new Set(m.anchors.filter((a) => a.flag).map((a) => a.bar))].sort((a, b) => a - b);
+    const breaks = breakProblems(m);
+    const flagged = [...new Set([...m.anchors.filter((a) => a.flag).map((a) => a.bar), ...breaks.keys()])].sort((a, b) => a - b);
     if (!flagged.length) {
       this.note = 'No flagged bars left. Listen with Preview clicks for anything else that drifts.';
       return;
@@ -627,9 +704,51 @@ export class SyncWindow {
       this.reveal(a.vSec);
       this.setFollow(false);
     }
-    this.d.recorder.goToBar(target);
     const flag = m.anchors.find((x) => x.bar === target && x.flag)?.flag;
-    this.note = `Problem ${flagged.indexOf(target) + 1} of ${flagged.length}, bar ${target + 1}${flag ? `: ${FLAG_TEXT[flag] ?? flag}` : ''}.`;
+    if (!flag && breaks.has(target)) this.showBreakCheck(target);
+    else this.hideBreakCheck();
+    this.d.recorder.goToBar(target);
+    const why = flag ? FLAG_TEXT[flag] ?? flag : breaks.get(target);
+    this.note = `Problem ${flagged.indexOf(target) + 1} of ${flagged.length}, bar ${target + 1}${why ? `: ${why}` : ''}.`;
+  }
+
+  /** Asks whether beat 1 is right after a break, with the preview clicks on to hear it. */
+  private showBreakCheck(bar: number, done = ''): void {
+    this.breakBar = bar;
+    this.breakText.textContent =
+      `${done}Bar ${bar + 1} comes after a break. Listen: does the click land on beat 1 (where the bar starts in the song, e.g. the lyric of bar ${bar + 1})?`;
+    this.breakRow.hidden = false;
+    this.d.recorder.setPreview(true);
+  }
+
+  private hideBreakCheck(): void {
+    this.breakBar = null;
+    this.breakRow.hidden = true;
+  }
+
+  /** The break check's answer: −1/+1 moves the bar lines from the break on one beat, 0 = it's right. */
+  private async breakFix(dir: -1 | 0 | 1): Promise<void> {
+    const bar = this.breakBar;
+    const timeline = this.d.adapter.timeline();
+    if (bar === null || !timeline || !this.map) return;
+    if (dir === 0) {
+      await this.d.session.edit((m) => resolveBreak(m, bar));
+      this.hideBreakCheck();
+      this.note = `Bar ${bar + 1} checked. Problem ▶ goes to the next problem.`;
+      return;
+    }
+    let changed = 0;
+    await this.d.session.edit((m) => {
+      const r = shiftBeatsFrom(m, timeline, bar, dir);
+      changed = r.changed;
+      return r.map;
+    });
+    if (!changed) {
+      this.note = `No beats at bar ${bar + 1} or after to move.`;
+      return;
+    }
+    this.showBreakCheck(bar, `Moved one beat ${dir < 0 ? 'earlier' : 'later'} (Undo takes it back). `);
+    this.d.recorder.goToBar(bar);
   }
 
   // --- Edits
@@ -706,6 +825,43 @@ export class SyncWindow {
     this.note = `Moved the map: it now starts at bar ${to + 1} (was ${first + 1}).${dropped ? ` ${dropped} line(s) fell off the start of the tab.` : ''} Undo moves it back.`;
   }
 
+  /** Adds one bar before the map's first bar or after its last, at the tempo next to it. */
+  private async addOneBar(side: 'start' | 'end'): Promise<void> {
+    const timeline = this.d.adapter.timeline();
+    if (!timeline || !this.map) return;
+    let r: ReturnType<typeof addBar> = null;
+    await this.d.session.edit((m) => {
+      r = addBar(m, timeline, side);
+      return r?.map ?? m;
+    });
+    const res = r as ReturnType<typeof addBar>;
+    this.note = res
+      ? `Added bar ${res.bar + 1} ${side === 'start' ? 'before the map' : 'after the map'}, at ${res.bpm.toFixed(1)} BPM. Press again for another; Undo takes it back.`
+      : side === 'start'
+        ? "Can't add a bar before: the map already starts at the tab's bar 1 (or has fewer than two bars)."
+        : "Can't add a bar after: the map already reaches the tab's last bar (or has fewer than two bars).";
+  }
+
+  /** Moves the bar lines from the first selected bar on by one beat (one tap). */
+  private async shiftBeats(dir: 1 | -1): Promise<void> {
+    const timeline = this.d.adapter.timeline();
+    if (!this.sel.size || !timeline || !this.map) {
+      this.note = 'Select the first bar that is off by a beat (click it), then ◀ beat or beat ▶.';
+      return;
+    }
+    const bar = Math.min(...this.sel);
+    let changed = 0;
+    await this.d.session.edit((m) => {
+      const r = shiftBeatsFrom(m, timeline, bar, dir);
+      changed = r.changed;
+      return r.map;
+    });
+    const unit = this.map?.tapMode === 'downbeat' ? 'bar' : 'beat';
+    this.note = changed
+      ? `From bar ${bar + 1} on, the bar lines moved one ${unit} ${dir > 0 ? 'later' : 'earlier'}. Listen with Preview clicks; press again if needed, Undo to go back.`
+      : `No taps at bar ${bar + 1} or after: nothing to move.`;
+  }
+
   private async deleteSelection(): Promise<void> {
     const timeline = this.d.adapter.timeline();
     if (!this.sel.size || !timeline || !this.map) {
@@ -779,6 +935,27 @@ export class SyncWindow {
     if (!bars.length || !this.map) return;
     const allOff = bars.every((b) => this.map!.unsyncedBars.includes(b));
     await this.d.session.edit((m) => setUnsynced(m, bars, !allOff));
+  }
+
+  /** Total of the "from this bar on" shifts in a row at the same bar, for the message. */
+  private shiftRun: { bar: number; ms: number } | null = null;
+
+  /** Moves the bar at the video's position (or the selected bar, when paused with one) and all after it. */
+  private async shiftFromHere(deltaSec: number): Promise<void> {
+    if (!this.map) return;
+    const now = this.d.video.now();
+    const playing = !!now?.playing;
+    let bar = playing || this.firstSelected() === null ? (now ? this.downbeats().filter((a) => a.vSec <= now.vSec).pop()?.bar ?? null : null) : this.firstSelected();
+    if (bar === null || bar === undefined) {
+      this.note = 'Play the video to the bar where it starts to be off (or select it), then press again.';
+      return;
+    }
+    await this.d.session.edit((m) => shiftFrom(m, bar, deltaSec));
+    const ms = Math.round(deltaSec * 1000);
+    this.shiftRun = this.shiftRun?.bar === bar ? { bar, ms: this.shiftRun.ms + ms } : { bar, ms };
+    const total = this.shiftRun.ms;
+    this.note = `Bar ${bar + 1} and every bar after it moved ${Math.abs(ms)} ms ${ms < 0 ? 'earlier' : 'later'}` +
+      (total !== ms ? ` (${Math.abs(total)} ms ${total < 0 ? 'earlier' : 'later'} in all)` : '') + '. Undo takes it back.';
   }
 
   private async shiftAllBars(): Promise<void> {

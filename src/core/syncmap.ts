@@ -85,6 +85,8 @@ export interface SyncMap {
   /** Performed bars where a new section starts (smoothing never crosses one). */
   sectionBreaks: number[];
   unsyncedBars: number[];
+  /** Bars Auto-map heard no beats in (a break), shown as problems to check. Optional: absent = none. */
+  quietBars?: number[];
   notes: string;
 }
 
@@ -255,6 +257,7 @@ export function parseSyncMap(value: unknown): { ok: true; map: SyncMap; migrated
   if (!m.takes.every((t) => finite(t.bar) && finite(t.beat) && Array.isArray(t.taps) && t.taps.every(finite))) return { ok: false, reason: 'bad take' };
   const map = { smoothing: 'strong', sectionBreaks: [], unsyncedBars: [], notes: '', ...m } as SyncMap;
   map.song = normalizeSong(m.song);
+  if (map.quietBars !== undefined && !(Array.isArray(map.quietBars) && map.quietBars.every((b) => Number.isInteger(b)))) delete map.quietBars;
   map.offsets = { tapLatencyMs: finite(m.offsets?.tapLatencyMs) ? m.offsets!.tapLatencyMs : 0, avOffsetMs: finite(m.offsets?.avOffsetMs) ? m.offsets!.avOffsetMs : 0 };
   return { ok: true, map, migrated };
 }
@@ -398,6 +401,7 @@ export function serializeSyncMap(map: SyncMap): string {
     ['smoothing', JSON.stringify(map.smoothing)],
     ['sectionBreaks', JSON.stringify(map.sectionBreaks)],
     ['unsyncedBars', JSON.stringify(map.unsyncedBars)],
+    ...(map.quietBars?.length ? [['quietBars', JSON.stringify(map.quietBars)] as [string, string]] : []),
     ['notes', JSON.stringify(map.notes)],
     ['takes', list(map.takes.map(take))],
     ['anchors', list(map.anchors.map(anchor))],

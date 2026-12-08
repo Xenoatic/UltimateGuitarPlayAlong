@@ -250,7 +250,7 @@ export class SyncRecorder {
    * The map a first take goes into: the current one if it has no takes left (after Start over,
    * keeping its settings), else a new one.
    */
-  private emptyMap(mode: TapMode): SyncMap {
+  emptyMap(mode: TapMode): SyncMap {
     const ids = this.session.ids!;
     const timeline = this.adapter.timeline()!;
     const now = new Date().toISOString();
@@ -323,6 +323,11 @@ export class SyncRecorder {
   }
 
   // --- Preview and jumping
+
+  /** Turns the preview clicks on or off (no change if already so). */
+  setPreview(on: boolean): void {
+    if (this.preview.running !== on) this.togglePreview();
+  }
 
   togglePreview(): void {
     if (this.preview.running) this.preview.stop();

@@ -7,3 +7,6 @@ ugpa-probe-*.json
 
 # Song audio for downbeat analysis: copyrighted, never commit
 investigation/audio/
+
+# Test material (song audio, hand-made maps): copyrighted or personal, never commit
+TestStuff/

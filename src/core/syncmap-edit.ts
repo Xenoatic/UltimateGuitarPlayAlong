@@ -43,6 +43,23 @@ export function shiftAll(map: SyncMap, deltaSec: number): SyncMap {
   return m;
 }
 
+/**
+ * Moves bar `bar` and everything after it by deltaSec (for a map that is right up to a point and a
+ * little off from there): those anchors, and the taps from halfway between the bar before and
+ * `bar` on, so a re-run of the cleanup agrees. The bars before stay put.
+ */
+export function shiftFrom(map: SyncMap, bar: number, deltaSec: number): SyncMap {
+  const m = clone(map);
+  const first = m.anchors.filter((a) => a.bar >= bar).reduce<number | null>((t, a) => (t === null || a.vSec < t ? a.vSec : t), null);
+  if (first === null) return map;
+  const before = m.anchors.filter((a) => a.bar < bar && a.vSec < first).reduce((t, a) => Math.max(t, a.vSec), -Infinity);
+  const from = Number.isFinite(before) ? (before + first) / 2 : -Infinity;
+  for (const a of m.anchors) if (a.bar >= bar) a.vSec += deltaSec;
+  for (const take of m.takes) take.taps = take.taps.map((t) => (t >= from ? t + deltaSec : t));
+  m.anchors.sort((x, y) => x.vSec - y.vSec);
+  return m;
+}
+
 /** Pins or unpins anchors. Unpinned anchors go back to the fit when the cleanup re-runs. */
 export function setPinned(map: SyncMap, keys: readonly AnchorKey[], pinned: boolean): SyncMap {
   const m = clone(map);
@@ -219,6 +236,82 @@ export function deleteBars(map: SyncMap, timeline: Timeline, bars: readonly numb
   return { map: m, deleted: before - after };
 }
 
+/**
+ * The bars to check besides the cleanup's flags: the first bar after each break Auto-map found
+ * (quietBars), with what to check there.
+ */
+export function breakProblems(map: SyncMap): Map<number, string> {
+  const out = new Map<number, string>();
+  const q = [...new Set(map.quietBars ?? [])].sort((a, b) => a - b);
+  for (let i = 0; i < q.length; i++) {
+    let j = i;
+    while (j + 1 < q.length && q[j + 1] === q[j]! + 1) j++;
+    const span = i === j ? `bar ${q[i]! + 1}` : `bars ${q[i]! + 1}–${q[j]! + 1}`;
+    out.set(q[j]! + 1, `after a break (no beats heard in ${span}): check that beat 1 is right here`);
+    i = j;
+  }
+  return out;
+}
+
+/**
+ * Marks the break before `bar` as checked (beat 1 is right there): drops the quiet bars just before
+ * it, so it no longer shows as a problem. The section break stays (smoothing still doesn't cross it).
+ */
+export function resolveBreak(map: SyncMap, bar: number): SyncMap {
+  const q = new Set(map.quietBars ?? []);
+  if (!q.has(bar - 1)) return map;
+  for (let b = bar - 1; q.has(b); b--) q.delete(b);
+  const next: SyncMap = { ...map, quietBars: [...q].sort((a, b) => a - b) };
+  if (!q.size) delete next.quietBars;
+  return next;
+}
+
+/**
+ * Moves the bar lines from `bar` on by one tap slot in the video (one beat in every-beat maps, one
+ * bar in beat-1-only maps): `dir` +1 = later, −1 = earlier. For a map that slipped a beat (e.g.
+ * Auto-map after a break). The taps stay where they are in the video; from `bar` on, each slot
+ * takes the next (or previous) tap. A take running through `bar` is split there; takes after it
+ * move with it. Returns how many takes changed.
+ */
+export function shiftBeatsFrom(map: SyncMap, timeline: Timeline, bar: number, dir: 1 | -1): { map: SyncMap; changed: number } {
+  const slots = slotsFor(timeline, map.tapMode);
+  const slotOf = (b: number, beat: number): number => slots.findIndex((x) => x.bar === b && x.beat === beat);
+  const target = slotOf(bar, 0);
+  if (target < 0) return { map, changed: 0 };
+  const at = (slot: number): { bar: number; beat: number } | null => (slots[slot] ? { bar: slots[slot]!.bar, beat: slots[slot]!.beat } : null);
+  const takes: Take[] = [];
+  let changed = 0;
+  for (const take of map.takes) {
+    const s0 = slotOf(take.bar, take.beat);
+    const rate = take.rate !== undefined ? { rate: take.rate } : {};
+    if (s0 < 0 || s0 + take.taps.length <= target) {
+      takes.push(take); // ends before the bar
+      continue;
+    }
+    changed++;
+    if (s0 >= target) {
+      // Starts at or after the bar: the whole take moves one slot.
+      const start = at(s0 - dir);
+      if (start) takes.push({ ...take, ...start });
+      continue;
+    }
+    // Runs through the bar: split it. Later: the tap on the bar is dropped, so the bar gets the
+    // next one. Earlier: the bar gets the tap before it (the slot before the bar is left to the curve).
+    const i = target - s0;
+    const before = take.taps.slice(0, Math.min(i, i + dir));
+    const after = take.taps.slice(i + dir);
+    if (before.length >= 2) takes.push({ bar: take.bar, beat: take.beat, taps: before, ...rate });
+    if (after.length >= 2) takes.push({ bar, beat: 0, taps: after, ...rate });
+  }
+  if (!changed) return { map, changed: 0 };
+  const m = clone(map);
+  m.takes = takes;
+  // Pinned lines from the bar on are dropped: they belonged to the old beat.
+  m.anchors = m.anchors.filter((x) => x.bar < bar);
+  m.anchors = recomputeAnchors(m, timeline).anchors;
+  return { map: m, changed };
+}
+
 /** A bar's tempo in the video, in its own beats per minute (null if the map doesn't cover it). */
 export function barTempo(map: SyncMap, timeline: Timeline, bar: number): number | null {
   const b = timeline.bars[bar];
@@ -290,6 +383,23 @@ export function setTempo(map: SyncMap, timeline: Timeline, from: number, to: num
   return { map: m, set: add.length, direction };
 }
 
+/**
+ * Adds one bar to the map, before its first bar or after its last, at the tempo of the bar next
+ * to it (pinned, like Set tempo). Null when the tab has no bar there or the tempo is unknown.
+ */
+export function addBar(map: SyncMap, timeline: Timeline, side: 'start' | 'end'): { map: SyncMap; bar: number; bpm: number } | null {
+  const bars = map.anchors.filter((a) => a.beat === 0 && a.flag !== 'order').map((a) => a.bar);
+  if (bars.length < 2) return null;
+  const first = Math.min(...bars);
+  const last = Math.max(...bars);
+  const bar = side === 'start' ? first - 1 : last + 1;
+  if (bar < 0 || bar >= timeline.bars.length) return null;
+  const bpm = barTempo(map, timeline, side === 'start' ? first : last - 1);
+  if (bpm === null) return null;
+  const r = setTempo(map, timeline, bar, bar, bpm);
+  return r.set ? { map: r.map, bar, bpm } : null;
+}
+
 /** The first bar the map syncs (0-based), or null if it has none. */
 export function firstMapBar(map: SyncMap): number | null {
   const bars = [...map.takes.map((t) => t.bar), ...map.anchors.filter((a) => a.pinned).map((a) => a.bar)];
@@ -316,6 +426,7 @@ export function moveBars(map: SyncMap, timeline: Timeline, delta: number, params
   m.anchors = pins.filter((a) => ok(a.bar));
   m.sectionBreaks = m.sectionBreaks.map((b) => b + delta).filter(ok);
   m.unsyncedBars = m.unsyncedBars.map((b) => b + delta).filter(ok);
+  if (m.quietBars) m.quietBars = m.quietBars.map((b) => b + delta).filter(ok);
   m.anchors = recomputeAnchors(m, timeline, params).anchors;
   return { map: m, dropped };
 }
@@ -327,6 +438,7 @@ export function startOver(map: SyncMap): SyncMap {
   m.anchors = [];
   m.sectionBreaks = [];
   m.unsyncedBars = [];
+  delete m.quietBars;
   return m;
 }
 

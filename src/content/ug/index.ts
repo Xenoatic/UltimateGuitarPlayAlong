@@ -8,6 +8,8 @@
 // Phase 2: the UG adapter and its diagnostics window. Phase 1: floating video window and
 // rate lab. Phase 0: the UG probe panel.
 
+import { AudioCapture } from './audio-capture';
+import { AutoMapper } from './auto-map';
 import { UgPageAdapter } from '../../adapters/ug/adapter';
 import { Diagnostics, overallState } from './diagnostics';
 import { MapFolder, saveMaps } from './map-folder';
@@ -40,6 +42,14 @@ async function mountUi(): Promise<void> {
   const shadow = host.attachShadow({ mode: 'open' });
   const root = h('div', { className: 'root' });
   shadow.append(h('style', { textContent: CSS }), root);
+  // Typing in our boxes must not reach UG's keyboard shortcuts (digits moved UG's cursor). Our own
+  // handlers sit inside the shadow root and still get the keys; only the page beyond the host doesn't.
+  for (const type of ['keydown', 'keypress', 'keyup'] as const) {
+    host.addEventListener(type, (e) => {
+      const t = e.composedPath()[0];
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || (t instanceof HTMLElement && t.isContentEditable)) e.stopPropagation();
+    });
+  }
   // Attach to <html>, not <body>, so UG re-rendering its body can't remove us.
   document.documentElement.append(host);
 
@@ -52,9 +62,12 @@ async function mountUi(): Promise<void> {
   const session = new SyncSession(adapter, videoWindow, store);
   const profiles = new Profiles();
   const recorder = new SyncRecorder(adapter, client, videoState, session, tapCapture);
+  const audioCapture = new AudioCapture(client, videoState);
   const playback = new Playback(adapter, session, client, videoState, profiles, () =>
     recorder.isRecording
       ? 'Recording a sync: the video is yours until you stop.'
+      : audioCapture.busy
+        ? 'Recording the video’s sound (Auto-map).'
       : recorder.mismatch()
         ? 'This sync was saved in the wrong tap mode (see the Sync window: one click fixes it).'
         : null);
@@ -119,6 +132,8 @@ async function mountUi(): Promise<void> {
     showDiagnostics: () => diagnostics.win.show(),
     openVideo: (videoId) => videoWindow.open(videoId),
     mapFolder,
+    audioCapture,
+    autoMapper: new AutoMapper(adapter, session, recorder, audioCapture),
   });
   const rateLab = new RateLab(root, client, tapCapture);
   const probePanel = new ProbePanel(root);

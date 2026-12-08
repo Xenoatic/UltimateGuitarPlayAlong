@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeTapMode, deleteBars, barTempo, firstMapBar, moveBars, setTempo, EditHistory, startOver, fixBars, nudge, addTake, recompute, setPinned, setSmoothing, setUnsynced, shiftAll, toggleSectionBreak, useTaps } from './syncmap-edit';
+import { addBar, breakProblems, resolveBreak, shiftFrom, changeTapMode, deleteBars, shiftBeatsFrom, barTempo, firstMapBar, moveBars, setTempo, EditHistory, startOver, fixBars, nudge, addTake, recompute, setPinned, setSmoothing, setUnsynced, shiftAll, toggleSectionBreak, useTaps } from './syncmap-edit';
 import { fingerprint, increasingSubset, recomputeAnchors, SYNCMAP_SCHEMA, tapModeMismatch, type SyncMap } from './syncmap';
 import { SyncCurve } from './sync-engine';
 import { buildTimeline } from './timeline';
@@ -55,6 +55,27 @@ describe('sync map edits', () => {
     const s = shiftAll(makeMap(), -0.25);
     expect(at(s, 0).vSec).toBeCloseTo(truth(0) - 0.25, 9);
     expect(at(recompute(s, timeline), 12).vSec).toBeCloseTo(truth(12) - 0.25, 6);
+  });
+
+  it('shifts a bar and everything after it, taps included, so a re-run agrees', () => {
+    const s = shiftFrom(makeMap(), 8, 0.05);
+    expect(at(s, 7).vSec).toBeCloseTo(truth(7), 9);
+    expect(at(s, 8).vSec).toBeCloseTo(truth(8) + 0.05, 9);
+    expect(at(s, 15).vSec).toBeCloseTo(truth(15) + 0.05, 9);
+    const r = recompute(s, timeline);
+    expect(at(r, 4).vSec).toBeCloseTo(truth(4), 3);
+    expect(at(r, 14).vSec).toBeCloseTo(truth(14) + 0.05, 3);
+    expect(shiftFrom(makeMap(), 99, 0.05).anchors).toEqual(makeMap().anchors);
+  });
+
+  it('marks a break as checked, so it is no longer a problem', () => {
+    const m = { ...makeMap(), quietBars: [3, 4, 9] };
+    expect([...breakProblems(m).keys()]).toEqual([5, 10]);
+    const r = resolveBreak(m, 5);
+    expect(r.quietBars).toEqual([9]);
+    expect([...breakProblems(r).keys()]).toEqual([10]);
+    expect(resolveBreak(r, 10).quietBars).toBeUndefined();
+    expect(resolveBreak(r, 7)).toBe(r);
   });
 
   it('toggles section breaks and unsynced bars', () => {
@@ -355,6 +376,19 @@ describe('setting a tempo by hand', () => {
     expect(at(recompute(r.map, timeline), 5).vSec).toBeCloseTo(truth(4) + (4 * 60) / 155, 6);
   });
 
+  it('adds a bar before the first and after the last, at the tempo next to it', () => {
+    const mid = deleteBars(makeMap(), timeline, [0, 1, 2, 17, 18, 19]).map; // bars 3–16
+    const s = addBar(mid, timeline, 'start')!;
+    expect(s.bar).toBe(2);
+    expect(at(s.map, 2).vSec).toBeCloseTo(truth(2), 6);
+    expect(at(s.map, 3).vSec).toBeCloseTo(truth(3), 6);
+    const e = addBar(s.map, timeline, 'end')!;
+    expect(e.bar).toBe(17);
+    expect(at(e.map, 17).vSec).toBeCloseTo(truth(17), 6);
+    expect(at(e.map, 16).vSec).toBeCloseTo(truth(16), 6);
+    expect(addBar(makeMap(), timeline, 'start')).toBeNull(); // already at bar 1
+  });
+
   it('runs an intro before the map backwards from where the map starts', () => {
     const late = deleteBars(makeMap(), timeline, [0, 1, 2]).map; // the map starts at bar 3
     const r = setTempo(late, timeline, 0, 2, 155);
@@ -371,5 +405,23 @@ describe('setting a tempo by hand', () => {
     const beats = r.map.anchors.filter((a) => a.bar === 1).map((a) => a.vSec);
     expect(beats).toHaveLength(4);
     expect(beats[1]! - beats[0]!).toBeCloseTo(0.5, 6);
+  });
+
+  it('moves the bar lines from a bar on by one beat, later or earlier', () => {
+    const beatMap: SyncMap = { ...makeMap(), tapMode: 'beat', smoothing: 'off' };
+    beatMap.takes = [{ bar: 0, beat: 0, taps: Array.from({ length: 80 }, (_, i) => 10 + 0.525 * i) }];
+    beatMap.anchors = recomputeAnchors(beatMap, timeline).anchors;
+    const later = shiftBeatsFrom(beatMap, timeline, 10, 1);
+    expect(later.changed).toBe(1);
+    expect(at(later.map, 5).vSec).toBeCloseTo(truth(5), 3);
+    expect(at(later.map, 10).vSec).toBeCloseTo(truth(10) + 0.525, 3);
+    expect(at(later.map, 15).vSec).toBeCloseTo(truth(15) + 0.525, 3);
+    const earlier = shiftBeatsFrom(beatMap, timeline, 10, -1);
+    expect(at(earlier.map, 5).vSec).toBeCloseTo(truth(5), 3);
+    expect(at(earlier.map, 10).vSec).toBeCloseTo(truth(10) - 0.525, 3);
+    expect(at(earlier.map, 15).vSec).toBeCloseTo(truth(15) - 0.525, 3);
+    // Back and forth gives the same bar lines again.
+    const back = shiftBeatsFrom(later.map, timeline, 10, -1);
+    expect(at(back.map, 15).vSec).toBeCloseTo(truth(15), 3);
   });
 });
