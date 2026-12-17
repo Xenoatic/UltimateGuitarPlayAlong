@@ -220,6 +220,18 @@ describe('sync engine (simulated)', () => {
     expect(p95(errorsAfter(r, 3000))).toBeLessThan(0.03);
   });
 
+  it('starts when playing takes longer than seeking (cue lands far enough ahead)', () => {
+    // Christmas Wrapping, 2026-12-08: seeks took ~20 ms, play ~150 ms; every cue landed too close,
+    // so the engine re-cued every tick and the video never played.
+    for (const playMs of [150, 300, 600]) {
+      const r = sim({ seekMs: 20, playMs, params: { initialSeekLatencyMs: 20, initialPlayLatencyMs: playMs } });
+      r.tab.play();
+      r.run(4000);
+      expect(seeks(r)).toBeLessThanOrEqual(3);
+      expect(p95(errorsAfter(r, 3000))).toBeLessThan(0.05);
+    }
+  });
+
   it('follows at 70% (k is scaled by the speed)', () => {
     const r = sim();
     r.tab.setSpeed(0.7);

@@ -246,6 +246,8 @@ export class SyncEngine {
   private lastTabPlaying = false;
   /** A seek in flight (the video is paused at the cue). */
   private seekSent: number | null = null;
+  /** Cues since the video last started: a safety net against cueing forever. */
+  private cuesInRow = 0;
   /** Play sent, waiting for the video to run. */
   private playSent: number | null = null;
   /** Cueing: the engine paused the video and will start it (as opposed to you pausing it). */
@@ -290,6 +292,7 @@ export class SyncEngine {
     this.seekSent = null;
     this.playSent = null;
     this.cueing = false;
+    this.cuesInRow = 0;
     this.learn = null;
     this.startedEpoch = null;
     this.lastRate = null;
@@ -332,15 +335,19 @@ export class SyncEngine {
       cmds.push(delayMs > 1 ? { t: 'play', delayMs: Math.round(delayMs) } : { t: 'play' });
       this.playSent = wallMs;
       this.cueing = false;
+      this.cuesInRow = 0;
     };
     /** Pause and seek ahead of the tab, by enough to finish the seek before the tab gets there. */
     const cue = (r: number): void => {
       if (!video.paused) cmds.push({ t: 'pause' });
-      const leadSec = (1.5 * this.seekLatencyMs + 100) / 1000;
+      // Far enough ahead to finish the seek, wait a tick, and still have time to start playing
+      // (without the play latency, a slow start re-cued every tick and never played).
+      const leadSec = (1.5 * this.seekLatencyMs + this.playLatencyMs + 1.5 * P.tickMs + 100) / 1000;
       cmds.push({ t: 'seek', vSec: Math.max(0, target + r * leadSec) });
       this.seekSent = wallMs;
       this.cueing = true;
       this.seekCount++;
+      this.cuesInRow++;
     };
     const idle = (): void => {
       this.seekSent = null;
@@ -429,8 +436,10 @@ export class SyncEngine {
         play(Math.max(0, (gap / r) * 1000));
         return status('starting');
       }
-      // Behind (e.g. resuming where it paused: playing takes a moment) or far off: cue.
-      cue(r);
+      // Behind (e.g. resuming where it paused: playing takes a moment) or far off: cue. After a
+      // few cues that didn't line up, play anyway: following while playing fixes the rest.
+      if (this.cuesInRow >= 5 && gap > -1) play(0);
+      else cue(r);
       return status('starting');
     }
 

@@ -115,6 +115,8 @@ export class Playback {
     const wasFollowing = this.settings.follow;
     this.settings = { ...this.settings, ...patch };
     if (this.settings.follow && !wasFollowing) this.engine?.reset();
+    // Turned off (e.g. to practise a section with UG alone): stop the video where it is.
+    if (!this.settings.follow && wasFollowing) this.client.send({ t: 'pause' });
     if (!this.settings.muteUg || !this.settings.follow) void this.unmute();
     this.log(`settings: ${JSON.stringify(patch)}`);
     await saveJson(SETTINGS_KEY, this.settings);

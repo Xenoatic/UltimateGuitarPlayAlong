@@ -18,7 +18,7 @@
 | 5a | Lyrics window from the UG tab's own lyrics | ✅ Works (2026-12-06) |
 | 5b | Other lyric sources: paste + tap, LRCLIB | ⏸ Deferred until after Phase 6 (your call) |
 | 5c | One Sync window + map files in the repo | 🔨 Built, some tests left |
-| Fixes | F1–F26 from your tests | 🔨 Built, some tests left |
+| Fixes | F1–F28 from your tests | 🔨 Built, some tests left |
 | 8 | **Auto-map**: one button makes the sync map from the video's sound | 🔨 Started 2026-12-07 (your pick, before Phase 6) |
 | 6 | Polish: options page, calibration, shortcuts | ⬜ Not started (partly covered by the fixes) |
 | 7 | Optional: "tab follows video" mode | ⬜ Not started |
@@ -201,7 +201,7 @@ Goal: make a map from one window, and keep maps as files in the repo so they shi
 
 ---
 
-## Fixes from your tests (F1–F26)
+## Fixes from your tests (F1–F28)
 
 **Steps**: what was built (all done).
 
@@ -244,6 +244,8 @@ Map files and windows:
 - [x] **F24. From this bar on: ◀50 ◀10 10▶ 50▶** (Sync window): moves the bar playing now and everything after it, no selection needed
 - [x] **F25. + bar before / + bar after** (Sync window, Map chip): adds the tab's next bar at the tempo beside it, no punch-in needed
 - [x] **F26. The video plays on after the tab ends** (outro, reverb) instead of stopping with UG; pausing the video or playing UG ends that
+- [x] **F27. Start loop on Christmas Wrapping** (trace 2026-12-08): when YouTube took longer to start than to seek, every cue landed too close and the engine re-cued forever (1,789 seeks, never played). The cue now allows for the start-up time, and plays anyway after 5 cues in a row
+- [x] **F28. Stop video playback** (launcher, under Hide all): UG plays on its own with its own sound, e.g. to work on a section; click again to turn the video back on
 
 **Your tests**
 - [x] F1: lyrics timing tuned (about 410 ms on your song)
@@ -272,6 +274,8 @@ Map files and windows:
 - [ ] F24: while playing, press 10▶ a few times: the bars before stay, the rest move; Undo works
 - [ ] F25: + bar before / + bar after add one bar each press, at the right tempo
 - [ ] F26: let UG play to the end of the tab: the video carries on to its own end
+- [ ] F27: Christmas Wrapping: UG's Play starts the video at once and it follows
+- [ ] F28: Stop video playback → UG alone with its sound; turn on → the video follows again
 
 ---
 

@@ -199,11 +199,23 @@ async function mountUi(): Promise<void> {
     hideAllBtn.textContent = anyOpen ? 'Hide all' : stashed.length ? `Show all (${stashed.length})` : 'Hide all';
     hideAllBtn.disabled = !anyOpen && !stashed.length;
   };
-  window.setInterval(renderHideAll, 500);
+  // Video playback on/off (practise a section with UG alone): the same switch as Audio → "Video follows UG".
+  const videoPlaybackBtn = button('Stop video playback', () => void playback.setSettings({ follow: !playback.settings.follow }).then(() => renderVideoPlayback()),
+    "Turn the video off and play UG on its own (UG's own sound comes back), e.g. to work on a section. Click again to turn the video back on.");
+  const renderVideoPlayback = (): void => {
+    const on = playback.settings.follow;
+    videoPlaybackBtn.textContent = on ? 'Stop video playback' : '▶ Video playback off: turn on';
+    videoPlaybackBtn.classList.toggle('on', !on);
+  };
+  window.setInterval(() => {
+    renderHideAll();
+    renderVideoPlayback();
+  }, 500);
 
   root.append(
     h('div', { className: 'launcher' },
       hideAllBtn,
+      videoPlaybackBtn,
       button('Video', () => videoWindow.win.toggle(), 'Show or hide the YouTube window (Details: pick a video, import maps, how it follows UG)'),
       button('Sync', () => syncWindow.win.toggle(), 'Make and fix the sync map: scan bars, record, punch in, edit, export'),
       button('Audio', () => playWindow.win.toggle(), 'Audio setups and delays (A/V offset, tap latency), playback settings, and how the video is following UG'),
