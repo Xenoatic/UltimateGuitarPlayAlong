@@ -1,5 +1,5 @@
 node_modules/
-dist/
+# dist/ is committed: the ready-to-load extension (rebuild before committing)
 # UG/YouTube captures may contain personal account data: never commit
 investigation/captures/
 *.har

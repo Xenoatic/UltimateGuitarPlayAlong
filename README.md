@@ -14,14 +14,12 @@ It's a personal hobby project. It isn't affiliated with Ultimate Guitar or YouTu
 
 Chrome only loads extensions from outside the Web Store in **Developer mode**. Pick one of these two ways.
 
-### A. From a ready-made folder (no tools needed)
+### A. Download it ready-made (no tools needed)
 
-If someone sent you a zip of the extension:
-
-1. Unzip it somewhere you'll keep it. Chrome loads it from that folder every time, so don't delete it.
-2. In Chrome, open `chrome://extensions`.
-3. Turn on **Developer mode** (top right).
-4. Click **Load unpacked** and choose the unzipped folder (the one containing `manifest.json`).
+1. On this repository's GitHub page, click **Code → Download ZIP**.
+2. Unzip it somewhere you'll keep it. Chrome loads the extension from that folder every time, so don't delete it.
+3. In Chrome, open `chrome://extensions` and turn on **Developer mode** (top right).
+4. Click **Load unpacked** and choose the **`dist`** folder inside the unzipped folder (the one containing `manifest.json`).
 
 ### B. Build it from this repository
 
@@ -34,11 +32,11 @@ npm install
 npm run build
 ```
 
-This creates a `dist` folder. Then follow steps 2–4 above and choose `dist`.
+This rebuilds the `dist` folder. Then follow steps 3–4 above.
 
 ### Updating
 
-Replace the folder (or `git pull` and `npm run build` again). Then click **↻** on UG Play-Along in `chrome://extensions` and reload the Ultimate Guitar tab.
+Download the ZIP again and replace the folder (or `git pull`, and `npm run build` if you changed the code). Then click **↻** on UG Play-Along in `chrome://extensions` and reload the Ultimate Guitar tab.
 
 ## First song
 
@@ -101,7 +99,7 @@ Maps are saved in your browser. To share them:
 TypeScript, built with esbuild into one bundle per script. Tests use Vitest.
 
 ```sh
-npm run build      # build into dist/
+npm run build      # build into dist/ (committed: rebuild before every commit)
 npm run watch      # rebuild on changes
 npm test           # unit tests
 npm run typecheck  # tsc

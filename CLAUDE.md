@@ -51,7 +51,7 @@
 
 ## Commands
 
-`npm install` · `npm run build` (outputs `dist/`, the folder to load unpacked) · `npm run watch` · `npm test` (Vitest) · `npm run typecheck` (tsc)
+`npm install` · `npm run build` (outputs `dist/`, the folder to load unpacked; `dist/` is committed so people can download it ready-made: run the build before every commit) · `npm run watch` · `npm test` (Vitest) · `npm run typecheck` (tsc)
 
 Run typecheck and tests before telling the user a phase is ready. Claude can't run Chrome here, so in-browser behaviour is verified by the user with the phase's test checklist.
 
