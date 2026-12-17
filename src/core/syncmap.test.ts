@@ -67,6 +67,17 @@ describe('syncmap', () => {
 
   it('validates stored maps', () => {
     expect(parseSyncMap(map()).ok).toBe(true);
+    // An old per-song delay is folded into the bars: same playback, delay 0.
+    const delayed = map({ takes: [{ bar: 0, beat: 0, taps: [10, 12] }], anchors: [{ bar: 0, beat: 0, vSec: 10, src: 'fit', pinned: false, flag: null }] });
+    delayed.offsets = { tapLatencyMs: 0, avOffsetMs: 250 };
+    const folded = parseSyncMap(delayed);
+    expect(folded.ok && folded.migrated).toBe(true);
+    if (folded.ok) {
+      expect(folded.map.offsets.avOffsetMs).toBe(0);
+      expect(folded.map.anchors[0]!.vSec).toBeCloseTo(delayed.anchors[0]!.vSec + 0.25, 9);
+      expect(folded.map.takes[0]!.taps[1]).toBeCloseTo(12.25, 9);
+      expect(folded.map.song.lyricsMs).toBe(delayed.song.lyricsMs + 250);
+    }
     expect(parseSyncMap({ ...map(), schema: 'ugpa.syncmap/9' })).toMatchObject({ ok: false });
     expect(parseSyncMap({ ...map(), anchors: [{ bar: 1, beat: 0, vSec: 'x' }] })).toMatchObject({ ok: false, reason: 'bad anchor' });
     expect(parseSyncMap(null)).toMatchObject({ ok: false });

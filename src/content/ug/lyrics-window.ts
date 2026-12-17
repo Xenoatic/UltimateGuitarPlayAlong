@@ -19,7 +19,7 @@ interface LyricsSettings {
   hideCaptions: boolean;
   /** A thin bar under the line, filling as it is sung. */
   progressFill: boolean;
-  /** Lyrics timing for every song (ms; positive = earlier). Each song can add its own (Audio window). */
+  /** Lyrics timing for every song (ms; positive = earlier). Each song can add its own (Sync → Song settings). */
   offsetMs: number;
 }
 
@@ -37,7 +37,7 @@ export class LyricsWindow {
   private readonly controls: HTMLDivElement;
   private readonly lead = h('input', { type: 'range', min: '0', max: '3', step: '0.1', title: 'How early each line appears, in real seconds' });
   private readonly leadText = h('span', { className: 'k' });
-  private readonly offset = h('input', { type: 'number', step: '10', title: 'Lyrics timing for every song, in ms: positive = earlier. Each song can add its own in Audio → Song settings.' });
+  private readonly offset = h('input', { type: 'number', step: '10', title: 'Lyrics timing for every song, in ms: positive = earlier. Each song can add its own in Sync → Song settings.' });
   private readonly opacity = h('input', { type: 'range', min: '0.2', max: '1', step: '0.05', title: 'Window background opacity' });
   private readonly captions = h('input', { type: 'checkbox' });
   private readonly fillBox = h('input', { type: 'checkbox' });
@@ -69,7 +69,7 @@ export class LyricsWindow {
         button('A+', () => void this.set({ fontPx: Math.min(72, this.settings.fontPx + 2) }), 'Bigger'),
         h('span', { className: 'k', textContent: 'Background' }), this.opacity),
       h('div', { className: 'row' }, h('span', { className: 'k', textContent: 'Show lines early by' }), this.lead, this.leadText),
-      h('div', { className: 'row' }, h('span', { className: 'k', textContent: 'Timing (all songs)' }), this.offset, h('span', { className: 'k', textContent: 'ms, + = earlier (per song: Audio window)' })),
+      h('div', { className: 'row' }, h('span', { className: 'k', textContent: 'Timing (all songs)' }), this.offset, h('span', { className: 'k', textContent: 'ms, + = earlier (per song: Sync → Song settings)' })),
       h('div', { className: 'row' },
         h('label', { title: "Hide YouTube's own captions while this window is open" }, this.captions, ' Hide YouTube captions'),
         h('label', { title: 'A bar under the line that fills as it is sung' }, this.fillBox, ' Progress bar')),

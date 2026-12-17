@@ -75,7 +75,10 @@ export interface SyncMap {
   createdAt: string;
   updatedAt: string;
   tapMode: TapMode;
-  /** avOffsetMs is the song delay (F5): positive = UG sounds later than the recording. */
+  /**
+   * avOffsetMs was the per-song delay (F5). Since 2026-12-17 the delay belongs to the audio setup
+   * only; parseSyncMap folds an old value into the anchors and taps, so it is always 0 now.
+   */
   offsets: { tapLatencyMs: number; avOffsetMs: number };
   song: SongSettings;
   smoothing: Smoothing;
@@ -258,7 +261,17 @@ export function parseSyncMap(value: unknown): { ok: true; map: SyncMap; migrated
   const map = { smoothing: 'strong', sectionBreaks: [], unsyncedBars: [], notes: '', ...m } as SyncMap;
   map.song = normalizeSong(m.song);
   if (map.quietBars !== undefined && !(Array.isArray(map.quietBars) && map.quietBars.every((b) => Number.isInteger(b)))) delete map.quietBars;
-  map.offsets = { tapLatencyMs: finite(m.offsets?.tapLatencyMs) ? m.offsets!.tapLatencyMs : 0, avOffsetMs: finite(m.offsets?.avOffsetMs) ? m.offsets!.avOffsetMs : 0 };
+  map.offsets = { tapLatencyMs: finite(m.offsets?.tapLatencyMs) ? m.offsets!.tapLatencyMs : 0, avOffsetMs: 0 };
+  const delayMs = finite(m.offsets?.avOffsetMs) ? m.offsets!.avOffsetMs : 0;
+  if (delayMs !== 0) {
+    // The old song delay played the video delayMs later in its own time: the same as every bar
+    // being that much later in the video. The lyrics and the no-map start moved with it.
+    const d = delayMs / 1000;
+    map.anchors = map.anchors.map((a) => ({ ...a, vSec: a.vSec + d }));
+    map.takes = map.takes.map((t) => ({ ...t, taps: t.taps.map((x) => x + d) }));
+    map.song = { ...map.song, lyricsMs: map.song.lyricsMs + delayMs, startSec: map.song.startSec + d };
+    migrated = true;
+  }
   return { ok: true, map, migrated };
 }
 

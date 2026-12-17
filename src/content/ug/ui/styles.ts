@@ -40,13 +40,44 @@ select {
 .editor-canvas { display: block; flex: 1; min-height: 110px; width: 100%; cursor: pointer; touch-action: none; }
 button:disabled { opacity: .45; cursor: default; }
 
-.launcher {
-  position: fixed; right: 0; top: 38%; display: flex; flex-direction: column; gap: 4px;
-  pointer-events: auto;
+/* The player panel (right edge). */
+.panel { position: fixed; right: 0; top: 30%; pointer-events: none; display: flex; flex-direction: row; align-items: flex-start; gap: 6px; }
+.panel > * { pointer-events: auto; }
+.pside { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.pside button {
+  border-radius: 6px 0 0 6px; border-right: 0; background: #1e1f22; box-shadow: 0 2px 8px rgba(0,0,0,.35);
+  text-align: left; white-space: nowrap;
 }
-.launcher button { border-radius: 6px 0 0 6px; background: #1e1f22; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
-.launcher button:hover { background: #2b2d31; }
-.launcher select { background: #1e1f22; border-radius: 6px 0 0 6px; max-width: 120px; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+.pside button:hover { background: #2b2d31; }
+.pside button.on { background: #2b2d31; border-color: #5a5d66; }
+.pside button.warn { background: #5a3f12; border-color: #a8741f; color: #ffe2a8; }
+.pside .dot { margin-right: 2px; font-size: 9px; }
+.pbody {
+  width: 272px; background: #1b1c1f; border: 1px solid #34363c; border-radius: 12px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.45); padding: 10px 12px 10px; display: flex; flex-direction: column; gap: 6px;
+}
+.phead { display: flex; align-items: center; gap: 8px; }
+.phead b { font-size: 14px; letter-spacing: .01em; }
+.pdots { flex: 1; display: flex; gap: 2px; font-size: 10px; }
+.pdots .dot { margin: 0; }
+.pmin { background: transparent; border-color: transparent; color: #9aa0a6; padding: 0 6px; font-size: 16px; line-height: 16px; }
+.pmin:hover { background: #2b2d31; }
+.psong { font-weight: 600; color: #f2f2f2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pnote { font-size: 11.5px; color: #8d9198; line-height: 1.35; }
+.pnote:empty { display: none; }
+.psub { margin-top: 6px; font-size: 10.5px; font-weight: 700; color: #8d9198; text-transform: uppercase; letter-spacing: .06em; }
+.pgrid { display: grid; grid-template-columns: 52px 1fr auto; gap: 6px 8px; align-items: center; margin-top: 4px; }
+.prow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.prow.tight { gap: 4px; flex-wrap: nowrap; }
+.prow.tight button { padding: 3px 6px; font-variant-numeric: tabular-nums; }
+.prow select { flex: 1; }
+.pbody button { background: #2a2c31; border-color: #3a3c43; border-radius: 6px; }
+.pbody button:hover { background: #34363d; }
+.pbody .switch { justify-self: start; min-width: 52px; border-radius: 999px; background: #3a3c43; color: #c9ccd1; }
+.pbody .switch.on { background: #2f7a52; border-color: #3f9a69; color: #fff; }
+.pbody .plink { background: transparent; border-color: transparent; color: #b9bdc4; text-align: left; padding: 3px 0; }
+.pbody .plink:hover { background: transparent; color: #fff; }
+.pmore { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 4px 10px; border-left: 2px solid #2b2d31; }
 label { cursor: pointer; user-select: none; }
 
 .win {
@@ -82,17 +113,16 @@ label { cursor: pointer; user-select: none; }
   display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 2px 10px; padding: 4px 8px;
   font-variant-numeric: tabular-nums;
 }
-.launcher .dot, .strip .dot { margin-right: 5px; color: #9aa0a6; }
-.launcher .dot.ok, .strip .dot.ok { color: #5fd38d; }
-.launcher .dot.waiting, .strip .dot.waiting { color: #9aa0a6; }
-.launcher .dot.warn, .strip .dot.warn { color: #f0c060; }
-.launcher .dot.failed, .strip .dot.failed { color: #ff6b6b; }
+.dot { margin-right: 5px; color: #9aa0a6; }
+.dot.ok { color: #5fd38d; }
+.dot.waiting { color: #6f737a; }
+.dot.warn { color: #f0c060; }
+.dot.failed { color: #ff6b6b; }
 .strip { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 6px 8px 4px; font-size: 12px; border-bottom: 1px solid #2b2d31; }
 .strip .chip { display: flex; align-items: center; gap: 5px; }
 .strip .chip b { font-weight: 600; color: #e8e8e8; }
 .strip .chip span { color: #b5b5b5; }
 .strip button { padding: 1px 6px; font-size: 11px; }
-.launcher .dev { opacity: .6; font-size: 11px; }
 .row.summary { padding: 3px 8px; flex-wrap: nowrap; border-top: 1px solid #2b2d31; }
 .row.summary .status { border-top: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row.summary button { padding: 1px 6px; font-size: 11px; flex: none; }

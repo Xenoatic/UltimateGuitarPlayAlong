@@ -83,7 +83,7 @@ export class SyncSession {
   }
 
   /**
-   * Changes the song settings or the song delay (Audio window). A video with no map yet gets one
+   * Changes the song settings (Sync → Song settings). A video with no map yet gets one
    * that holds only the settings (e.g. a click-track video played free, F10).
    */
   async editSong(fn: (map: SyncMap) => SyncMap): Promise<void> {

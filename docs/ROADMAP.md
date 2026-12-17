@@ -311,12 +311,19 @@ Decided (2026-12-07): fully automatic, including where bar 1 is; our own analysi
 **Steps**
 - [x] Export and import of the whole library (done as F11, F19, F22)
 - [x] Warning when UG changed the tab since the map was made (done in 5c: the Sync window's status strip)
+- [x] Player panel (2026-12-17): one panel on the right edge replaces the launcher buttons and the Audio window: video on/off, lyrics, audio setup with its delay (◀50 ◀10 [ms] 10▶ 50▶), Hide all, More options, Make or fix sync maps…, Troubleshooting. Song settings moved to Sync → Song settings; the per-song delay is gone (folded into the map's bars on load; all map files had 0)
 - [ ] Sync window redesign (you, 2026-12-07: "the interface is just awful"): too many buttons in rows, useful ones (Shift all, nudges) hidden under More. Later; practising comes first
 - [ ] Options page: all settings, and a map library (list, rename, delete, set default video)
 - [ ] Calibration wizards: tap latency (tap to a click) and A/V offset
 - [ ] Better error and empty states
 - [ ] Keyboard shortcuts
 - [ ] Window layout presets
+
+**Your tests (player panel)**
+- [ ] Right-edge buttons: Hide/Show windows, Play-Along (opens/closes the panel, with the status dots), Stop video (UG works normally; click again to play along)
+- [ ] Panel: Video On/Off, Show/Hide video and lyrics work
+- [ ] Switching audio setup changes the delay; ◀50 ◀10 10▶ 50▶ step it and it sticks per setup
+- [ ] Sync → Song settings: UG speed and lyrics timing still work and are saved with the map
 
 **Done when**
 - [ ] A fresh Chrome profile can import your library and play a synced song without any setup

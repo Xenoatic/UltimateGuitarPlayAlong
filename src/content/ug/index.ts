@@ -3,7 +3,8 @@
 // F1–F11 (2026-12-07): song settings, count-in, free run, bulk import, follow details in the Video window.
 // Phase 5c: one Sync window (scan, record, punch-in, edit) and map files bundled from maps/.
 // Phase 5a: the lyrics window (the UG tab's own lyrics).
-// Phase 4: the video follows UG's player (playback + Play window, audio setup profiles).
+// 2026-12-17: the player panel (right edge) replaces the launcher and the Audio window.
+// Phase 4: the video follows UG's player (playback, audio setup profiles).
 // Phase 3: the sync window (record taps, clean up, save, preview) and the sync editor.
 // Phase 2: the UG adapter and its diagnostics window. Phase 1: floating video window and
 // rate lab. Phase 0: the UG probe panel.
@@ -11,21 +12,20 @@
 import { AudioCapture } from './audio-capture';
 import { AutoMapper } from './auto-map';
 import { UgPageAdapter } from '../../adapters/ug/adapter';
-import { Diagnostics, overallState } from './diagnostics';
+import { Diagnostics } from './diagnostics';
 import { MapFolder, saveMaps } from './map-folder';
 import { describeImport, exportAllMaps, importMapFiles } from './map-import';
 import { PlaybackHud } from './playback-hud';
 import { LyricsWindow } from './lyrics-window';
 import { MapStore } from './map-store';
-import { PlayWindow } from './play-window';
 import { Playback } from './playback';
+import { PlayerPanel } from './player-panel';
 import { ProbePanel } from './probe-panel';
 import { Profiles } from './profiles';
 import { RateLab } from './rate-lab';
 import { SyncRecorder } from './sync-recorder';
 import { SyncSession } from './sync-session';
 import { SyncWindow } from './sync-window';
-import { loadJson, saveJson } from '../../shared/storage';
 import { TapCapture } from './tap-capture';
 import { button, h } from './ui/dom';
 import { CSS } from './ui/styles';
@@ -71,9 +71,8 @@ async function mountUi(): Promise<void> {
       : recorder.mismatch()
         ? 'This sync was saved in the wrong tap mode (see the Sync window: one click fixes it).'
         : null);
-  const playWindow = new PlayWindow(root, playback, profiles, session, adapter);
-  // The song's lyrics timing, plus its delay (the singing moves with the recording).
-  const lyricsWindow = new LyricsWindow(root, adapter, client, () => (session.map?.song.lyricsMs ?? 0) + (session.map?.offsets.avOffsetMs ?? 0));
+  // The song's lyrics timing (saved in its map).
+  const lyricsWindow = new LyricsWindow(root, adapter, client, () => session.map?.song.lyricsMs ?? 0);
 
   // The Video window shows how the video follows UG, and holds map import/export (F9, F11).
   const hud = new PlaybackHud(playback, adapter);
@@ -138,95 +137,30 @@ async function mountUi(): Promise<void> {
   const rateLab = new RateLab(root, client, tapCapture);
   const probePanel = new ProbePanel(root);
 
-  // The launcher's dot shows the adapter's worst layer at a glance (fails loudly, PRODUCT §7.3).
-  const dot = h('span', { className: 'dot waiting', textContent: '●' });
-  const diagButton = button('', () => diagnostics.win.toggle(), "The UG connection: details and tests (also in Sync → More → Diagnostics)");
-  diagButton.append(dot, 'UG link');
-  const updateDot = (): void => {
-    dot.className = `dot ${overallState(adapter.layers())}`;
-  };
   adapter.onChange((change) => {
-    updateDot();
     if (change === 'tab') void videoWindow.prefill();
   });
-  window.setInterval(updateDot, 1000);
 
-  // Quick switch for the audio setup (FR-P5).
-  const profileSwitch = h('select', { title: 'Which audio setup you are using now (headphones, speakers…): each has its own delays. Set them up in the Audio window.' });
-  const renderProfiles = (): void => {
-    profileSwitch.replaceChildren(...profiles.list.map((p, i) => h('option', { value: String(i), textContent: `Audio: ${p.name}` })));
-    profileSwitch.value = String(profiles.activeIndex);
-  };
-  profiles.onChange(renderProfiles);
-  profileSwitch.addEventListener('change', () => void profiles.setActive(Number(profileSwitch.value)));
-
-  // Developer tools (rate lab, UG probe) stay out of the way unless switched on.
-  const DEV_KEY = 'settings:devTools';
+  // The player panel (right edge): everything you change while playing along (2026-12-17).
   const devButtons = [
     button('Rate lab', () => rateLab.win.toggle(), 'Show or hide the rate lab'),
     button('UG probe', () => probePanel.win.toggle(), "Record how UG's player works (investigation tool)"),
   ];
-  let devOn = false;
-  const setDev = (on: boolean): void => {
-    devOn = on;
-    for (const b of devButtons) b.hidden = !on;
-    devToggle.textContent = on ? 'Dev ▴' : 'Dev ▾';
-  };
-  const devToggle = button('Dev ▾', () => {
-    setDev(!devOn);
-    void saveJson(DEV_KEY, devOn);
-  }, 'Developer tools: rate lab and UG probe');
-  devToggle.classList.add('dev');
-  setDev((await loadJson<boolean>(DEV_KEY)) === true);
-
-  // Hide every open window at once, and bring the same ones back with a second click.
-  const allWindows = [videoWindow.win, syncWindow.win, playWindow.win, lyricsWindow.win, diagnostics.win, rateLab.win, probePanel.win];
-  let stashed: typeof allWindows = [];
-  const hideAllBtn = button('Hide all', () => {
-    const open = allWindows.filter((w) => w.visible);
-    if (open.length) {
-      stashed = open;
-      for (const w of open) w.hide();
-    } else {
-      for (const w of stashed) w.show();
-      stashed = [];
-    }
-    renderHideAll();
-  }, 'Hide every Play-Along window; click again to bring the same ones back (the video keeps playing)');
-  const renderHideAll = (): void => {
-    const anyOpen = allWindows.some((w) => w.visible);
-    if (anyOpen && stashed.length) stashed = []; // you opened one yourself: start over
-    hideAllBtn.textContent = anyOpen ? 'Hide all' : stashed.length ? `Show all (${stashed.length})` : 'Hide all';
-    hideAllBtn.disabled = !anyOpen && !stashed.length;
-  };
-  // Video playback on/off (practise a section with UG alone): the same switch as Audio → "Video follows UG".
-  const videoPlaybackBtn = button('Stop video playback', () => void playback.setSettings({ follow: !playback.settings.follow }).then(() => renderVideoPlayback()),
-    "Turn the video off and play UG on its own (UG's own sound comes back), e.g. to work on a section. Click again to turn the video back on.");
-  const renderVideoPlayback = (): void => {
-    const on = playback.settings.follow;
-    videoPlaybackBtn.textContent = on ? 'Stop video playback' : '▶ Video playback off: turn on';
-    videoPlaybackBtn.classList.toggle('on', !on);
-  };
-  window.setInterval(() => {
-    renderHideAll();
-    renderVideoPlayback();
-  }, 500);
-
-  root.append(
-    h('div', { className: 'launcher' },
-      hideAllBtn,
-      videoPlaybackBtn,
-      button('Video', () => videoWindow.win.toggle(), 'Show or hide the YouTube window (Details: pick a video, import maps, how it follows UG)'),
-      button('Sync', () => syncWindow.win.toggle(), 'Make and fix the sync map: scan bars, record, punch in, edit, export'),
-      button('Audio', () => playWindow.win.toggle(), 'Audio setups and delays (A/V offset, tap latency), playback settings, and how the video is following UG'),
-      button('Lyrics', () => lyricsWindow.win.toggle(), "The tab's lyrics, karaoke style, a little ahead of the singing"),
-      profileSwitch,
-      diagButton,
-      devToggle,
-      ...devButtons),
-  );
+  const panel = new PlayerPanel(root, {
+    adapter,
+    session,
+    playback,
+    profiles,
+    client,
+    video: videoWindow.win,
+    lyrics: lyricsWindow.win,
+    sync: syncWindow.win,
+    diagnostics: diagnostics.win,
+    allWindows: [videoWindow.win, syncWindow.win, lyricsWindow.win, diagnostics.win, rateLab.win, probePanel.win],
+    devButtons,
+  });
   await profiles.load();
-  await Promise.all([playback.init(), playWindow.init(), lyricsWindow.init(), videoWindow.init(), diagnostics.init(), syncWindow.init(), rateLab.init(), probePanel.init()]);
+  await Promise.all([playback.init(), panel.init(), lyricsWindow.init(), videoWindow.init(), diagnostics.init(), syncWindow.init(), rateLab.init(), probePanel.init()]);
 }
 
 if (document.readyState === 'loading') {

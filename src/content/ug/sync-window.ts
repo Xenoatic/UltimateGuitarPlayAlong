@@ -21,6 +21,7 @@ import type { UgAdapter } from '../../adapters/adapter';
 import { fingerprintMatches, parseMapFile, parseSyncMap, recomputeAnchors, serializeSyncMap, syncMapFileName, type Anchor, type Smoothing, type SyncMap, type TapMode } from '../../core/syncmap';
 import { addBar, barTempo, deleteBars, shiftBeatsFrom, shiftFrom, breakProblems, resolveBreak, firstMapBar, fixBars, moveBars, setTempo, nudge, recompute, setPinned, setSmoothing, setUnsynced, shiftAll, toggleSectionBreak, useTaps, type AnchorKey } from '../../core/syncmap-edit';
 import { saveMaps, type MapFolder, type SaveChoice } from './map-folder';
+import { SongSettingsPanel } from './song-settings';
 import { describeImport, importMapFiles } from './map-import';
 import type { MapSource } from './map-store';
 import { loadJson, saveJson } from '../../shared/storage';
@@ -131,7 +132,7 @@ export class SyncWindow {
     h('option', { value: 'beat', textContent: 'Every beat' }),
     h('option', { value: 'downbeat', textContent: 'Beat 1 of each bar only' }));
   private readonly speed = h('select', { title: 'Video speed while tapping' }, ...[1, 0.9, 0.75, 0.5].map((s) => h('option', { value: String(s), textContent: `${Math.round(s * 100)}%` })));
-  private readonly latency = h('input', { type: 'number', step: '5', value: '0', title: 'Your tap latency: taps are moved earlier by this much. Saved in the audio setup (launcher). Re-run cleanup (More) applies a new value to an existing map.' });
+  private readonly latency = h('input', { type: 'number', step: '5', value: '0', title: 'Your tap latency: taps are moved earlier by this much. Saved in the audio setup (player panel). Re-run cleanup (More) applies a new value to an existing map.' });
   private readonly previewBtn: HTMLButtonElement;
   private readonly modeWarn = h('div', { className: 'status warn', hidden: true });
   /** The break check: shown when Problem ▶ lands on the bar after a break (Auto-map). */
@@ -264,6 +265,12 @@ export class SyncWindow {
       button('One beat later ▶', () => void this.breakFix(1), 'Beat 1 comes one beat later than the click: move the bar lines from here to the end one beat later, and play again'),
       button('▶ Play again', () => this.d.recorder.goToBar(this.breakBar ?? 0), 'Play from the bar before this one'),
       button('Close', () => this.hideBreakCheck()));
+    const song = new SongSettingsPanel(session, deps.adapter);
+    song.el.hidden = true;
+    const songBtn = button('Song settings ▾', () => {
+      song.el.hidden = !song.el.hidden;
+      songBtn.textContent = song.el.hidden ? 'Song settings ▾' : 'Song settings ▴';
+    }, "This song's UG speed, lyrics timing and no-map start (saved in the map)");
     this.win.body.append(
       h('div', { className: 'strip' },
         h('div', { className: 'chip' }, this.ugDot, h('b', { textContent: 'UG' }), this.ugText,
@@ -272,13 +279,15 @@ export class SyncWindow {
         h('div', { className: 'chip' }, this.mapDot, h('b', { textContent: 'Map' }), this.mapText, this.moveWrap, this.saveBtn, this.exportBtn, this.keepBtn, this.revertBtn)),
       this.saveMenu,
       this.autoMenu,
+      song.el,
       h('div', { className: 'row' },
         this.autoBtn, this.recordBtn, this.fromBar,
         h('span', { className: 'k', textContent: 'Taps on' }), this.mode,
         h('span', { className: 'k', textContent: 'Video speed' }), this.speed,
         h('span', { className: 'k', textContent: 'Tap latency' }), this.latency, h('span', { className: 'k', textContent: 'ms' }),
-        h('label', { title: "One bar of clicks before the take, at the song's tempo (UG's tempo × the song speed from Audio → Song settings). On a punch-in the clicks line up with the map." }, this.countIn, ' Count-in'),
-        this.previewBtn),
+        h('label', { title: "One bar of clicks before the take, at the song's tempo (UG's tempo × the song speed from Song settings). On a punch-in the clicks line up with the map." }, this.countIn, ' Count-in'),
+        this.previewBtn,
+        songBtn),
       this.modeWarn,
       this.modeFixRow,
       this.help,

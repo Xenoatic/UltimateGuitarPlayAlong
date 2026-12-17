@@ -12,7 +12,7 @@ const ICON: Record<LayerState, string> = { ok: '✓', waiting: '…', warn: '!',
 const RANK: Record<LayerState, number> = { ok: 0, waiting: 1, warn: 2, failed: 3 };
 const OFFSET_KEY = 'settings:metronomeOffsetMs';
 
-/** The worst state among the layers (for the launcher's status dot). */
+/** The worst state among the layers (for the player panel's status dot). */
 export function overallState(layers: AdapterLayer[]): LayerState {
   return layers.reduce<LayerState>((worst, l) => (RANK[l.state] > RANK[worst] ? l.state : worst), 'ok');
 }

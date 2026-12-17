@@ -199,7 +199,7 @@ export class Playback {
     if (!this.settings.follow) return this.setIdle('Following is off.');
     if (busy) return this.setIdle(busy);
     if (!this.session.ids) return this.setIdle('No video loaded.');
-    if (this.free && !this.settings.freeRun) return this.setIdle(`${this.free.replace(/:.*$/, '')}. (Playing without a sync is off in the Audio window.)`);
+    if (this.free && !this.settings.freeRun) return this.setIdle(`${this.free.replace(/:.*$/, '')}. (Playing videos with no sync map is off: player panel → More options.)`);
     if (this.curveDirty || !this.engine) {
       if (this.engine) this.engine.setCurve(this.curve!);
       else this.engine = new SyncEngine(this.curve!);
@@ -235,13 +235,13 @@ export class Playback {
     const youStarted = this.prevVideoPaused === true && !info.paused && !info.ad && !pos.playing && now - this.client.lastPlaySentMs > 1500;
     this.prevVideoPaused = info.paused;
     if (youStarted && this.curve) {
-      const avSec = (this.profiles.active.avOffsetMs + (map?.offsets.avOffsetMs ?? 0)) / 1000;
+      const avSec = this.profiles.active.avOffsetMs / 1000;
       const tau = Math.max(0, this.curve.tAt(v.vSec - avSec));
       this.log(`video started by you at ${v.vSec.toFixed(2)} s: UG to ${tau.toFixed(2)} s and play`);
       void this.adapter.control('seek', tau).then(() => this.adapter.control('play'));
     }
 
-    this.engine.setParams({ avOffsetMs: this.profiles.active.avOffsetMs + (map?.offsets.avOffsetMs ?? 0), outOfRange: this.settings.outOfRange });
+    this.engine.setParams({ avOffsetMs: this.profiles.active.avOffsetMs, outOfRange: this.settings.outOfRange });
     const tabRate = feedForwardRate(pos.playing, pos.speed, pos.rate, pos.quality === 'fit', pos.segmentAgeMs);
     const out = this.engine.step(now, { tauSec: pos.tauSec, playing: pos.playing, rate: tabRate, epoch: pos.epoch }, {
       vSec: v.vSec,
